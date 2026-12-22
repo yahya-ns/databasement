@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -10,6 +12,20 @@ import (
 )
 
 type postgresProvider struct{}
+
+// postgresLegacyClientMajor is the newest client major whose output an older
+// server still accepts. pg_dump 17 and 18 write "SET transaction_timeout = 0"
+// into every dump, a setting that only exists from PostgreSQL 17 on, so servers
+// below 16 are dumped and restored with a client of this major instead.
+const postgresLegacyClientMajor = 16
+
+// postgresClientBinDirs lists where versioned PostgreSQL client packages
+// install their binaries: Alpine's postgresqlXX-client layout and Debian's
+// postgresql-client-XX layout.
+var postgresClientBinDirs = []string{
+	"/usr/libexec/postgresql%d",
+	"/usr/lib/postgresql/%d/bin",
+}
 
 var postgresExcludedDatabases = map[string]bool{
 	"rdsadmin":          true,
@@ -49,14 +65,86 @@ func postgresDumpFormat(sc ServerConfig) string {
 	return "plain"
 }
 
-func (postgresProvider) dump(ctx context.Context, e *Engine, sc ServerConfig, cfg BackupConfig, dbName, outFile string, log Logger) error {
-	pgDump, err := findClient(e, "DATABASEMENT_PG_DUMP", "pg_dump")
-	if err != nil {
-		return err
+// postgresClientMajor returns the client major to run against a server of
+// serverMajor. Servers with a matching build get their own major; older
+// servers get the legacy 16 client so their dump stays restorable into them.
+func postgresClientMajor(serverMajor int) int {
+	if serverMajor < postgresLegacyClientMajor {
+		return postgresLegacyClientMajor
 	}
+	return serverMajor
+}
+
+func postgresVersionedClient(name string, major int) string {
+	for _, pattern := range postgresClientBinDirs {
+		candidate := filepath.Join(fmt.Sprintf(pattern, major), name)
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return ""
+}
+
+// findPostgresClient resolves a PostgreSQL client binary: explicit env
+// override first, then the versioned build matching the server major, then the
+// client on PATH.
+func findPostgresClient(e *Engine, envKey, name string, serverMajor int) (string, error) {
+	if override := strings.TrimSpace(os.Getenv(envKey)); override != "" {
+		return e.findBinary(override)
+	}
+	if serverMajor > 0 {
+		if path := postgresVersionedClient(name, postgresClientMajor(serverMajor)); path != "" {
+			return path, nil
+		}
+	}
+	return e.findBinary(name)
+}
+
+func parsePostgresServerMajor(raw string) int {
+	value := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), "\r"))
+	versionNum, err := strconv.Atoi(value)
+	if err != nil || versionNum <= 0 {
+		return 0
+	}
+	return versionNum / 10000
+}
+
+// postgresServerMajor probes the server major through psql. On any failure it
+// returns 0 so the caller falls back to the client on PATH and the real
+// command reports the connection error.
+func postgresServerMajor(ctx context.Context, e *Engine, sc ServerConfig) int {
+	psql, err := findClient(e, "DATABASEMENT_PSQL", "psql")
+	if err != nil {
+		return 0
+	}
+	args := append([]string{}, postgresConnArgs(sc)...)
+	args = append(args, "--dbname="+postgresConnectionDatabase(sc), "-t", "-A", "-c", "SHOW server_version_num;")
+	out, err := e.output(ctx, psql, args, postgresEnv(sc), nil)
+	if err != nil {
+		return 0
+	}
+	return parsePostgresServerMajor(out)
+}
+
+func logPostgresLegacyClient(log Logger, binary string, serverMajor int) {
+	if serverMajor <= 0 || serverMajor > postgresLegacyClientMajor || strings.ContainsAny(binary, `/\`) {
+		return
+	}
+	logf(log, "warning",
+		"No PostgreSQL %d client is installed, so the client on PATH was used against this PostgreSQL %d server. If it is newer, the snapshot will not restore into a server this old.",
+		postgresLegacyClientMajor, serverMajor)
+}
+
+func (postgresProvider) dump(ctx context.Context, e *Engine, sc ServerConfig, cfg BackupConfig, dbName, outFile string, log Logger) error {
 	if dbName == "" {
 		return fmt.Errorf("database name is required")
 	}
+	serverMajor := postgresServerMajor(ctx, e, sc)
+	pgDump, err := findPostgresClient(e, "DATABASEMENT_PG_DUMP", "pg_dump", serverMajor)
+	if err != nil {
+		return err
+	}
+	logPostgresLegacyClient(log, pgDump, serverMajor)
 	opts := []string{"--clean", "--if-exists", "--no-owner", "--no-privileges", "--quote-all-identifiers"}
 	if sc.ExtraBool("dump_privileges") {
 		filtered := opts[:0]
@@ -84,7 +172,8 @@ func (postgresProvider) dump(ctx context.Context, e *Engine, sc ServerConfig, cf
 }
 
 func (postgresProvider) restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, targetDB, inputFile string, log Logger) error {
-	psql, err := findClient(e, "DATABASEMENT_PSQL", "psql")
+	serverMajor := postgresServerMajor(ctx, e, sc)
+	psql, err := findPostgresClient(e, "DATABASEMENT_PSQL", "psql", serverMajor)
 	if err != nil {
 		return err
 	}
@@ -125,10 +214,11 @@ func (postgresProvider) restore(ctx context.Context, e *Engine, sc ServerConfig,
 		format = "custom"
 	}
 	if format == "custom" {
-		pgRestore, err := findClient(e, "DATABASEMENT_PG_RESTORE", "pg_restore")
+		pgRestore, err := findPostgresClient(e, "DATABASEMENT_PG_RESTORE", "pg_restore", serverMajor)
 		if err != nil {
 			return err
 		}
+		logPostgresLegacyClient(log, pgRestore, serverMajor)
 		opts := []string{"--clean", "--if-exists", "--no-owner", "--no-privileges"}
 		if sc.ExtraBool("dump_privileges") {
 			opts = []string{"--clean", "--if-exists"}

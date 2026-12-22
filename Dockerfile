@@ -27,15 +27,30 @@ RUN CGO_ENABLED=0 go build -trimpath \
 # binaries in a derived image (or use an agent host) if you back up MongoDB
 # or Microsoft SQL Server inside the container.
 FROM debian:bookworm-slim
+# PostgreSQL clients are installed from PGDG with every supported major so the
+# engine can run pg_dump/pg_restore matching the server version (Debian's
+# bookworm package only ships the 15 client). Backing up a newer server with an
+# older pg_dump aborts with "server version mismatch".
 RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && install -d /usr/share/postgresql-common/pgdg \
+    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+        -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates \
         tzdata \
         mariadb-client \
-        postgresql-client \
+        postgresql-client-16 \
+        postgresql-client-17 \
+        postgresql-client-18 \
         redis-tools \
         firebird3.0-utils \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && /usr/lib/postgresql/16/bin/pg_dump --version \
+    && /usr/lib/postgresql/17/bin/pg_dump --version \
+    && /usr/lib/postgresql/18/bin/pg_dump --version
 
 RUN useradd --system --uid 10001 --create-home --home-dir /home/databasement databasement \
     && mkdir -p /data \

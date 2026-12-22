@@ -19,6 +19,7 @@ Only `local` storage volumes are supported at runtime at the moment. MySQL/Postg
 
 - Go 1.25+ (no CGO needed, SQLite is pure Go via `modernc.org/sqlite`)
 - Node.js 20+ and npm for building the frontend
+- Database client binaries for the database types you back up or restore. For PostgreSQL, install the client matching each server major (the engine picks `/usr/lib/postgresql/<major>/bin` or `/usr/libexec/postgresql<major>` when available, with a PostgreSQL 16 client used for older servers); a `pg_dump` older than the server aborts with `server version mismatch`.
 
 ## Quick start
 
@@ -45,7 +46,7 @@ Open http://localhost:2226 and complete the first-run setup form (creates the fi
 
 ### Container image
 
-The `Dockerfile` builds the SPA, embeds it into the Go binary and produces a runtime image with the MariaDB/MySQL, PostgreSQL, Redis and Firebird client binaries:
+The `Dockerfile` builds the SPA, embeds it into the Go binary and produces a runtime image with the MariaDB/MySQL, PostgreSQL (clients 16, 17 and 18 from PGDG), Redis and Firebird client binaries:
 
 ```bash
 docker build -t databasement .
