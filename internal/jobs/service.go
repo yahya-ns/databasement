@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"databasement/internal/engine"
@@ -39,6 +40,18 @@ type Service struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+
+	schedulerRunning atomic.Bool
+}
+
+// WorkerCount returns the configured number of local job workers.
+func (s *Service) WorkerCount() int {
+	return s.workers
+}
+
+// SchedulerRunning reports whether the background scheduler loop is active.
+func (s *Service) SchedulerRunning() bool {
+	return s.schedulerRunning.Load()
 }
 
 // New creates a job service. Call Start to launch the background loops.
@@ -85,6 +98,7 @@ func (s *Service) Start(parent context.Context) {
 			s.workerLoop(s.ctx)
 		}()
 	}
+	s.schedulerRunning.Store(true)
 	s.wg.Add(2)
 	go func() {
 		defer s.wg.Done()

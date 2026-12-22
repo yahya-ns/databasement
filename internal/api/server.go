@@ -24,6 +24,8 @@ type Deps struct {
 	Web     fs.FS
 	Version string
 	Commit  string
+	DataDir string
+	Debug   bool
 	Logger  *log.Logger
 }
 

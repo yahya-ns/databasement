@@ -9,6 +9,10 @@ import (
 func (s *Server) routes() {
 	m := http.NewServeMux()
 
+	// ---- Health (unauthenticated) ----
+	m.HandleFunc("GET /health", s.handleHealth)
+	m.HandleFunc("GET /health/debug", s.handleHealthDebug)
+
 	// ---- Auth & account ----
 	m.HandleFunc("GET /api/v1/auth/state", s.handleAuthState)
 	m.HandleFunc("POST /api/v1/auth/setup", s.handleSetup)

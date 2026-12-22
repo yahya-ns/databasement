@@ -10,6 +10,7 @@ import (
 )
 
 func (s *Service) schedulerLoop(ctx context.Context) {
+	defer s.schedulerRunning.Store(false)
 	interval := s.ScheduleInterval
 	if interval <= 0 {
 		interval = 30 * time.Second

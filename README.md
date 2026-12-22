@@ -62,6 +62,11 @@ MongoDB Database Tools and Microsoft `sqlpackage`/`sqlcmd` are not included in t
 
 For frontend development, run `make dev-web` (Vite dev server proxies `/api` to `http://localhost:2226`) alongside `go run ./cmd/databasement serve` with the last built embed for the API.
 
+### Health checks
+
+- `GET /health` (unauthenticated) returns `status`, `version`, `commit` and the SQLite connectivity status.
+- `GET /health/debug` (unauthenticated) returns runtime diagnostics: Go version/OS/arch, worker count, scheduler status, data directory, debug flag and global counts of organizations, users, database servers, volumes, snapshots and jobs. It never exposes secrets.
+
 ## Configuration
 
 Configuration is read from environment variables. Everything else (users, servers, volumes, schedules) is stored in SQLite.

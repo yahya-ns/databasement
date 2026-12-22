@@ -111,6 +111,8 @@ func runServer(ctx context.Context, cfg *config.Config, logger *log.Logger) erro
 		Web:     webFS,
 		Version: config.Version,
 		Commit:  commit,
+		DataDir: cfg.DataDir,
+		Debug:   cfg.Debug,
 		Logger:  logger,
 	})
 
