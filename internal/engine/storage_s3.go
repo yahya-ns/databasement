@@ -88,6 +88,9 @@ func s3OptionsFromVolume(vol VolumeConfig) (s3Options, error) {
 	if opts.bucket == "" {
 		return s3Options{}, fmt.Errorf("volume %q is missing an S3 bucket", vol.Name)
 	}
+	if strings.Contains(opts.bucket, "/") {
+		return s3Options{}, fmt.Errorf("volume %q: bucket contains invalid character '/'", vol.Name)
+	}
 	if opts.region == "" {
 		opts.region = "us-east-1"
 	}
@@ -798,7 +801,12 @@ func (s *s3Filesystem) TestConnection(ctx context.Context) error {
 	if err := s.PutFile(ctx, probePath, remoteName); err != nil {
 		return fmt.Errorf("bucket is not writable: %w", err)
 	}
-	defer func() { _ = s.DeleteFile(context.Background(), remoteName) }()
+	var deleted bool
+	defer func() {
+		if !deleted {
+			_ = s.DeleteFile(context.Background(), remoteName)
+		}
+	}()
 	reader, err := s.OpenReader(ctx, remoteName)
 	if err != nil {
 		return fmt.Errorf("read probe: %w", err)
@@ -814,6 +822,7 @@ func (s *s3Filesystem) TestConnection(ctx context.Context) error {
 	if string(content) != "ok" {
 		return fmt.Errorf("read probe: unexpected content %q", string(content))
 	}
+	deleted = true
 	if err := s.DeleteFile(ctx, remoteName); err != nil {
 		return fmt.Errorf("delete probe: %w", err)
 	}
