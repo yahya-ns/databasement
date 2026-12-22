@@ -14,20 +14,21 @@ import (
 
 type sqliteProvider struct{}
 
-func sqliteUnsupportedRemote(sc ServerConfig) error {
-	if sc.SSH != nil && sc.SSH.Host != "" {
-		return fmt.Errorf("remote SQLite over SFTP is not supported yet; use a local path on the agent or server host")
-	}
-	return nil
-}
-
 func (sqliteProvider) dump(ctx context.Context, e *Engine, sc ServerConfig, cfg BackupConfig, dbName, outFile string, log Logger) error {
-	if err := sqliteUnsupportedRemote(sc); err != nil {
-		return err
+	if sc.SSH != nil && sc.SSH.Host != "" {
+		return sqliteDumpRemote(ctx, sc, dbName, outFile, log)
 	}
 	if strings.TrimSpace(dbName) == "" {
 		return fmt.Errorf("SQLite database path is required")
 	}
+	if err := sqliteDumpLocal(ctx, dbName, outFile); err != nil {
+		return err
+	}
+	logf(log, "info", "Backed up SQLite database: %s", dbName)
+	return nil
+}
+
+func sqliteDumpLocal(ctx context.Context, dbName, outFile string) error {
 	info, err := os.Stat(dbName)
 	if err != nil {
 		return fmt.Errorf("SQLite database file: %w", err)
@@ -63,13 +64,12 @@ func (sqliteProvider) dump(ctx context.Context, e *Engine, sc ServerConfig, cfg 
 	if info.Size() == 0 {
 		return fmt.Errorf("SQLite dump produced an empty file")
 	}
-	logf(log, "info", "Backed up SQLite database: %s", dbName)
 	return nil
 }
 
 func (sqliteProvider) restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, targetDB, inputFile string, log Logger) error {
-	if err := sqliteUnsupportedRemote(sc); err != nil {
-		return err
+	if sc.SSH != nil && sc.SSH.Host != "" {
+		return sqliteRestoreRemote(ctx, sc, targetDB, inputFile, log)
 	}
 	if strings.TrimSpace(targetDB) == "" {
 		return fmt.Errorf("SQLite target path is required")
@@ -138,15 +138,15 @@ func (sqliteProvider) listDatabases(ctx context.Context, e *Engine, sc ServerCon
 }
 
 func (sqliteProvider) test(ctx context.Context, e *Engine, sc ServerConfig, dbNames []string, log Logger) (TestResult, error) {
-	if err := sqliteUnsupportedRemote(sc); err != nil {
-		return testFailed(err.Error()), nil
-	}
 	paths := filterEmpty(dbNames)
 	if len(paths) == 0 {
 		paths = filterEmpty(sc.ExtraStringSlice("database_names"))
 	}
 	if len(paths) == 0 {
 		return testFailed("Database file path is required."), nil
+	}
+	if sc.SSH != nil && sc.SSH.Host != "" {
+		return sqliteTestRemote(ctx, sc, paths), nil
 	}
 	var failures []string
 	var version string
