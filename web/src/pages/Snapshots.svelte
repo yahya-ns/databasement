@@ -46,49 +46,64 @@
   const canRestore = $derived(app.can('operate-restores'));
   const canComment = $derived(app.can('run-backups'));
   const canVerify = $derived(app.can('manage-backup-settings'));
+  const hasFilters = $derived(search.trim() !== '' || serverFilter !== '' || fileFilter !== '');
+  const totalBytes = $derived(snapshots.reduce((sum, snap) => sum + (snap.file_size || 0), 0));
 
-  const filtered = $derived.by(() => {
-    const term = search.trim().toLowerCase();
-    return snapshots.filter((snap) => {
-      if (serverFilter && snap.database_server_id !== serverFilter) {
-        return false;
-      }
-      if (fileFilter === 'missing' && !snap.file_missing) {
-        return false;
-      }
-      if (fileFilter === 'present' && snap.file_missing) {
-        return false;
-      }
-      if (!term) {
-        return true;
-      }
-      return [snap.database_name, snap.server_name, snap.filename, snap.comment, databaseTypeLabel(snap.database_type)].some(
-        (value) => (value ?? '').toLowerCase().includes(term)
-      );
-    });
-  });
-
-  const totalBytes = $derived(filtered.reduce((sum, snap) => sum + (snap.file_size || 0), 0));
+  let loadSeq = 0;
 
   async function load() {
+    const seq = ++loadSeq;
     loading = true;
     error = '';
     try {
+      const params = new URLSearchParams({ limit: '200' });
+      const term = search.trim();
+      if (term) {
+        params.set('search', term);
+      }
+      if (serverFilter) {
+        params.set('server_id', serverFilter);
+      }
+      if (fileFilter === 'missing') {
+        params.set('file_missing', 'true');
+      } else if (fileFilter === 'present') {
+        params.set('file_missing', 'false');
+      }
       const [snapRes, serverRes] = await Promise.all([
-        api.get<{ snapshots: Snapshot[] }>('/api/v1/snapshots?limit=200'),
-        api.get<{ servers: DatabaseServer[] }>('/api/v1/servers'),
+        api.get<{ snapshots: Snapshot[] }>(`/api/v1/snapshots?${params.toString()}`),
+        servers.length === 0
+          ? api.get<{ servers: DatabaseServer[] }>('/api/v1/servers')
+          : Promise.resolve(null),
       ]);
+      if (seq !== loadSeq) {
+        return;
+      }
       snapshots = snapRes.snapshots ?? [];
-      servers = serverRes.servers ?? [];
+      if (serverRes) {
+        servers = serverRes.servers ?? [];
+      }
     } catch (err) {
+      if (seq !== loadSeq) {
+        return;
+      }
       error = err instanceof Error ? err.message : 'Unable to load snapshots.';
     } finally {
-      loading = false;
+      if (seq === loadSeq) {
+        loading = false;
+      }
     }
   }
 
   $effect(() => {
-    void load();
+    // Track the filter inputs and reload from the API (debounced while typing a search).
+    search;
+    serverFilter;
+    fileFilter;
+    const delay = search.trim() ? 250 : 0;
+    const timer = setTimeout(() => {
+      void load();
+    }, delay);
+    return () => clearTimeout(timer);
   });
 
   function updateSnapshot(updated: Snapshot) {
@@ -219,7 +234,12 @@
         <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <label class="input input-bordered input-sm flex w-full max-w-xs items-center gap-2">
             <Search size={15} class="text-base-content/50" />
-            <input type="search" class="grow" placeholder="Search database, server, file…" bind:value={search} />
+            <input
+              type="search"
+              class="grow"
+              placeholder="Search database, server, file, comment, ID…"
+              bind:value={search}
+            />
           </label>
           <select class="select select-bordered select-sm w-full max-w-[14rem]" bind:value={serverFilter} aria-label="Filter by server">
             <option value="">All servers</option>
@@ -234,7 +254,7 @@
           </select>
         </div>
         <div class="text-xs text-base-content/50">
-          {filtered.length} of {snapshots.length} snapshot{snapshots.length === 1 ? '' : 's'} · {formatBytes(totalBytes)}
+          {snapshots.length} snapshot{snapshots.length === 1 ? '' : 's'} · {formatBytes(totalBytes)}
         </div>
       </div>
 
@@ -242,7 +262,7 @@
         <div class="flex items-center gap-3 p-10 text-base-content/60">
           <span class="loading loading-spinner loading-md"></span> Loading snapshots…
         </div>
-      {:else if snapshots.length === 0}
+      {:else if snapshots.length === 0 && !hasFilters}
         <div class="flex flex-col items-center gap-3 p-12 text-center">
           <div class="flex h-14 w-14 items-center justify-center rounded-2xl bg-base-200 text-base-content/50">
             <Camera size={26} />
@@ -253,7 +273,7 @@
           </div>
           <button type="button" class="btn btn-primary btn-sm" onclick={() => navigate('/servers')}>Go to database servers</button>
         </div>
-      {:else if filtered.length === 0}
+      {:else if snapshots.length === 0}
         <div class="p-10 text-center text-sm text-base-content/60">No snapshots match the current filters.</div>
       {:else}
         <div class="overflow-x-auto">
@@ -270,7 +290,7 @@
               </tr>
             </thead>
             <tbody>
-              {#each filtered as snap (snap.id)}
+              {#each snapshots as snap (snap.id)}
                 <tr class="hover">
                   <td>
                     <div class="font-mono text-xs break-all">{snap.database_name}</div>

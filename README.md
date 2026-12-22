@@ -11,6 +11,7 @@ The original Laravel application stays at the repository root; everything for th
 - Global backup job retry, backoff and timeout settings with per-attempt logging.
 - Restore from snapshots, job history with logs, live cancellation and download of snapshot archives.
 - Snapshot file verification: periodic scheduler check and manual trigger (`POST /api/v1/snapshots/verify` or `databasement verify-files`) that checks every stored copy on its volume and flags snapshots whose archive is missing.
+- Snapshot search and filters: `GET /api/v1/snapshots` supports `server_id`, `search` (database name, server name/host, filename, comment, snapshot id, database type, method) and `file_missing=true|false`; the Snapshots page exposes the same filters.
 - Remote agents: the same binary runs as an agent that claims backup/restore/discover jobs and executes them where the database is reachable.
 - Organizations and roles (`admin`, `member`, `operator`, `viewer`, plus super admins), personal API tokens, session auth.
 - Fully embedded frontend (`web/dist` is compiled into the binary with `go:embed`).

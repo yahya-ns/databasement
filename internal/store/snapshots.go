@@ -72,24 +72,43 @@ func (s *Store) loadSnapshotFiles(snap *model.Snapshot) error {
 	return nil
 }
 
+// SnapshotFilter filters snapshot listings.
+type SnapshotFilter struct {
+	ServerID    string
+	Search      string
+	FileMissing *bool
+	Limit       int
+}
+
 // ListSnapshots lists snapshots of an organization, newest first.
-func (s *Store) ListSnapshots(orgID, serverID, search string, limit int) ([]model.Snapshot, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
+func (s *Store) ListSnapshots(orgID string, filter SnapshotFilter) ([]model.Snapshot, error) {
+	if filter.Limit <= 0 || filter.Limit > 500 {
+		filter.Limit = 100
 	}
 	query := snapshotSelect + ` WHERE snap.organization_id = ?`
 	args := []any{orgID}
-	if serverID != "" {
+	if filter.ServerID != "" {
 		query += ` AND snap.database_server_id = ?`
-		args = append(args, serverID)
+		args = append(args, filter.ServerID)
 	}
-	if search != "" {
+	if search := strings.TrimSpace(filter.Search); search != "" {
 		like := "%" + strings.ToLower(search) + "%"
-		query += ` AND (LOWER(snap.database_name) LIKE ? OR LOWER(snap.filename) LIKE ? OR LOWER(COALESCE(ds.name, '')) LIKE ?)`
-		args = append(args, like, like, like)
+		query += ` AND (LOWER(snap.database_name) LIKE ? OR LOWER(snap.filename) LIKE ? OR LOWER(snap.comment) LIKE ?
+			OR LOWER(snap.id) LIKE ? OR LOWER(snap.database_type) LIKE ? OR LOWER(snap.method) LIKE ?
+			OR LOWER(COALESCE(ds.name, '')) LIKE ? OR LOWER(COALESCE(ds.host, '')) LIKE ?)`
+		args = append(args, like, like, like, like, like, like, like, like)
+	}
+	if filter.FileMissing != nil {
+		const missingExpr = `(EXISTS (SELECT 1 FROM snapshot_files sf WHERE sf.snapshot_id = snap.id AND sf.status = 'completed')
+			AND NOT EXISTS (SELECT 1 FROM snapshot_files sf WHERE sf.snapshot_id = snap.id AND sf.status = 'completed' AND sf.file_exists = 1))`
+		if *filter.FileMissing {
+			query += ` AND ` + missingExpr
+		} else {
+			query += ` AND NOT ` + missingExpr
+		}
 	}
 	query += ` ORDER BY snap.created_at DESC, snap.id DESC LIMIT ?`
-	args = append(args, limit)
+	args = append(args, filter.Limit)
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err

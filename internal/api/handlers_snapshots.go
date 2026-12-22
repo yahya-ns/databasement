@@ -8,17 +8,29 @@ import (
 	"strings"
 
 	"databasement/internal/model"
+	"databasement/internal/store"
 )
 
 func (s *Server) handleListSnapshots(w http.ResponseWriter, r *http.Request, p *principal) {
 	q := r.URL.Query()
-	limit := 100
+	filter := store.SnapshotFilter{
+		ServerID: strings.TrimSpace(q.Get("server_id")),
+		Search:   strings.TrimSpace(q.Get("search")),
+	}
+	if raw := strings.TrimSpace(q.Get("file_missing")); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			writeValidation(w, "The file_missing filter must be true or false.")
+			return
+		}
+		filter.FileMissing = &parsed
+	}
 	if raw := q.Get("limit"); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			limit = n
+			filter.Limit = n
 		}
 	}
-	snaps, err := s.deps.Store.ListSnapshots(p.OrgID, q.Get("server_id"), q.Get("search"), limit)
+	snaps, err := s.deps.Store.ListSnapshots(p.OrgID, filter)
 	if err != nil {
 		s.writeErr(w, err)
 		return

@@ -82,7 +82,7 @@ func (s *Store) Dashboard(orgID string) (DashboardStats, []DailyPoint, []model.S
 		points[i].Bytes = totals[points[i].Date]
 	}
 
-	recentSnapshots, err := s.ListSnapshots(orgID, "", "", 6)
+	recentSnapshots, err := s.ListSnapshots(orgID, SnapshotFilter{Limit: 6})
 	if err != nil {
 		return stats, nil, nil, nil, err
 	}
