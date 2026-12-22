@@ -43,6 +43,23 @@ Open http://localhost:2226 and complete the first-run setup form (creates the fi
 
 `web/dist` must exist before `go build` because it is embedded. Use `make build` / `make serve` / `make agent` to rebuild the frontend automatically.
 
+### Container image
+
+The `Dockerfile` builds the SPA, embeds it into the Go binary and produces a runtime image with the MariaDB/MySQL, PostgreSQL, Redis and Firebird client binaries:
+
+```bash
+docker build -t databasement .
+docker run -d --name databasement -p 2226:2226 -v databasement-data:/data databasement
+```
+
+Persist the `/data` volume (it holds the SQLite database and `app.key`). The GitHub Actions workflow (`.github/workflows/container.yml`) runs the tests on every push and pull request, builds multi-arch images (`linux/amd64`, `linux/arm64`) and publishes them to GitHub Container Registry:
+
+- Push to any branch (for example `main`, `master` or a feature branch): publishes `ghcr.io/<owner>/databasement:<sanitized-branch-name>` and a commit SHA tag.
+- Push a tag like `v2.0.0`: publishes `ghcr.io/<owner>/databasement:2.0.0`, `2.0` and `latest`.
+- Pull requests: builds the image without pushing it.
+
+MongoDB Database Tools and Microsoft `sqlpackage`/`sqlcmd` are not included in the base runtime image; extend the `Dockerfile` or run an agent on a host that provides them if you need those database types.
+
 For frontend development, run `make dev-web` (Vite dev server proxies `/api` to `http://localhost:2226`) alongside `go run ./cmd/databasement serve` with the last built embed for the API.
 
 ## Configuration
