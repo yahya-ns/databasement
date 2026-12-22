@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -240,13 +241,25 @@ func (e *Engine) Backup(ctx context.Context, wo *WorkOrder, log Logger) (*Backup
 	}
 
 	var failures []string
+	var quotaErr error
 	for _, vol := range wo.Volumes {
 		transfer := VolumeTransfer{VolumeID: vol.ID, VolumeName: vol.Name, Status: "completed"}
+		if err := checkStorageQuota(vol, size, log); err != nil {
+			transfer.Status = "failed"
+			transfer.Error = err.Error()
+			failures = append(failures, fmt.Sprintf("%s (%v)", vol.Name, err))
+			if quotaErr == nil && errors.Is(err, ErrStorageQuotaExceeded) {
+				quotaErr = err
+			}
+			logf(log, "error", "Transfer to volume %s failed: %v", vol.Name, err)
+			result.Files = append(result.Files, transfer)
+			continue
+		}
 		logf(log, "info", "Transferring backup (%s) to volume: %s", humanSize(size), vol.Name)
 		if err := PutFile(ctx, vol, archivePath, filename); err != nil {
 			transfer.Status = "failed"
 			transfer.Error = err.Error()
-			failures = append(failures, vol.Name)
+			failures = append(failures, fmt.Sprintf("%s (%v)", vol.Name, err))
 			logf(log, "error", "Transfer to volume %s failed: %v", vol.Name, err)
 		} else {
 			logf(log, "success", "Transferred backup to volume %s", vol.Name)
@@ -255,7 +268,11 @@ func (e *Engine) Backup(ctx context.Context, wo *WorkOrder, log Logger) (*Backup
 	}
 	result.DurationMs = time.Since(started).Milliseconds()
 	if len(failures) > 0 {
-		return result, fmt.Errorf("upload failed for volume(s): %s", strings.Join(failures, ", "))
+		uploadErr := fmt.Errorf("upload failed for volume(s): %s", strings.Join(failures, ", "))
+		if quotaErr != nil {
+			uploadErr = fmt.Errorf("%w: %s", ErrStorageQuotaExceeded, uploadErr)
+		}
+		return result, uploadErr
 	}
 	logf(log, "success", "Backup completed successfully (%s, checksum %s...)", humanSize(size), checksum[:16])
 	volumeNames := make([]string, 0, len(wo.Volumes))

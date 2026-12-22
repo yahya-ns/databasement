@@ -94,12 +94,18 @@ func VolumeConfig(v *model.Volume) engine.VolumeConfig {
 	return engine.VolumeConfig{ID: v.ID, Name: v.Name, Type: v.Type, Config: v.Config}
 }
 
-func volumeConfigs(volumes []model.Volume) []engine.VolumeConfig {
+func (s *Service) backupVolumeConfigs(volumes []model.Volume) ([]engine.VolumeConfig, error) {
 	out := make([]engine.VolumeConfig, 0, len(volumes))
 	for i := range volumes {
-		out = append(out, VolumeConfig(&volumes[i]))
+		vc := VolumeConfig(&volumes[i])
+		used, err := s.store.VolumeUsedBytes(volumes[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		vc.UsedBytes = &used
+		out = append(out, vc)
 	}
-	return out
+	return out, nil
 }
 
 // FilterPattern filters database names with a case-insensitive regular
@@ -159,13 +165,17 @@ func (s *Service) BuildBackupWorkOrder(job *model.Job) (*engine.WorkOrder, error
 	if err != nil {
 		return nil, fmt.Errorf("load backup settings: %w", err)
 	}
+	volumes, err := s.backupVolumeConfigs(backup.Volumes)
+	if err != nil {
+		return nil, fmt.Errorf("load volume usage: %w", err)
+	}
 	return &engine.WorkOrder{
 		JobID:            job.ID,
 		Kind:             model.JobKindBackup,
 		DatabaseName:     dbName,
 		Server:           ServerConfig(srv),
 		Backup:           BackupConfig(backup),
-		Volumes:          volumeConfigs(backup.Volumes),
+		Volumes:          volumes,
 		BackupID:         backup.ID,
 		PostBackupScript: settings.PostBackupScript,
 	}, nil

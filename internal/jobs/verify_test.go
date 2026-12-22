@@ -133,7 +133,7 @@ func TestVerifySnapshotFilesKeepsStateForUnreachableVolume(t *testing.T) {
 	fixture := newVerifyFixture(t)
 	// Point the file at an unsupported volume type so the filesystem lookup
 	// fails like an unreachable remote storage.
-	broken := &model.Volume{OrganizationID: fixture.orgID, Name: "Broken", Type: "s3", Config: map[string]any{}}
+	broken := &model.Volume{OrganizationID: fixture.orgID, Name: "Broken", Type: "sftp", Config: map[string]any{}}
 	if err := fixture.st.CreateVolume(broken); err != nil {
 		t.Fatalf("create broken volume: %v", err)
 	}

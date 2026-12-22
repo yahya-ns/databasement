@@ -246,7 +246,7 @@ func TestFilesystemFor(t *testing.T) {
 	if _, err := filesystemFor(VolumeConfig{Name: "local", Type: "local", Config: map[string]any{}}); err == nil {
 		t.Fatal("local volume without path should fail")
 	}
-	if _, err := filesystemFor(VolumeConfig{Name: "s3", Type: "s3"}); err == nil {
+	if _, err := filesystemFor(VolumeConfig{Name: "sftp", Type: "sftp"}); err == nil {
 		t.Fatal("unregistered volume type should be rejected")
 	}
 	if _, err := filesystemFor(VolumeConfig{Name: "mystery", Type: "mystery"}); err == nil {
@@ -256,7 +256,7 @@ func TestFilesystemFor(t *testing.T) {
 
 func TestPublicWrappersUseFactory(t *testing.T) {
 	ctx := context.Background()
-	vol := VolumeConfig{Name: "s3", Type: "s3"}
+	vol := VolumeConfig{Name: "sftp", Type: "sftp"}
 	if err := PutFile(ctx, vol, "a", "b"); err == nil {
 		t.Fatal("PutFile should reject unsupported volume type")
 	}

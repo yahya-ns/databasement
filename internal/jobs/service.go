@@ -237,7 +237,7 @@ func (s *Service) runLocalJob(parent context.Context, job *model.Job) {
 		case timedOut:
 			summary = fmt.Sprintf("Job timed out after %s: %s", policy.timeout, summary)
 		}
-		if !cancelled && job.Attempts < policy.tries {
+		if !cancelled && job.Attempts < policy.tries && !errors.Is(err, engine.ErrStorageQuotaExceeded) {
 			logs.Log("warning", fmt.Sprintf("Attempt %d of %d failed: %s. Retrying in %s.",
 				job.Attempts, policy.tries, summary, policy.backoff))
 			nextAttemptAt := time.Now().UTC().Add(policy.backoff).Format(model.TimeFormat)

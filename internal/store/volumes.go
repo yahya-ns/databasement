@@ -160,6 +160,13 @@ func (s *Store) UpdateVolume(vol *model.Volume) error {
 	return nil
 }
 
+// VolumeUsedBytes returns the total size of completed snapshot files stored on
+// a volume.
+func (s *Store) VolumeUsedBytes(volumeID string) (int64, error) {
+	used, _, err := s.volumeStats(volumeID)
+	return used, err
+}
+
 // VolumeHasSnapshots reports whether any snapshot files are stored on a volume.
 func (s *Store) VolumeHasSnapshots(volumeID string) (bool, error) {
 	var n int

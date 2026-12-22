@@ -25,11 +25,13 @@ type Filesystem interface {
 
 // filesystemFor builds the storage backend for a volume configuration.
 func filesystemFor(vol VolumeConfig) (Filesystem, error) {
-	switch strings.TrimSpace(vol.Type) {
+	switch strings.ToLower(strings.TrimSpace(vol.Type)) {
 	case "", string(model.VolumeLocal):
 		return newLocalFilesystem(vol)
+	case string(model.VolumeS3):
+		return newS3Filesystem(vol)
 	default:
-		return nil, fmt.Errorf("volume type %q is not supported yet (only local volumes are implemented so far)", vol.Type)
+		return nil, fmt.Errorf("volume type %q is not supported yet", vol.Type)
 	}
 }
 

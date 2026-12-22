@@ -109,11 +109,14 @@ type BackupConfig struct {
 }
 
 // VolumeConfig is the runtime view of a storage volume (secrets decrypted).
+// UsedBytes is the volume's current snapshot usage when the work order is
+// built. Nil means usage is unknown, in which case storage quotas are skipped.
 type VolumeConfig struct {
-	ID     string         `json:"id"`
-	Name   string         `json:"name"`
-	Type   string         `json:"type"`
-	Config map[string]any `json:"config"`
+	ID        string         `json:"id"`
+	Name      string         `json:"name"`
+	Type      string         `json:"type"`
+	Config    map[string]any `json:"config"`
+	UsedBytes *int64         `json:"used_bytes,omitempty"`
 }
 
 // String reads a string field from the volume config.
