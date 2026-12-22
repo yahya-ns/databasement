@@ -13,6 +13,7 @@ export interface UserView {
   locale: string;
   role: string;
   abilities: string[];
+  direct_abilities: string[];
 }
 
 export interface InvitationView {
@@ -238,9 +239,12 @@ export interface DashboardData {
 }
 
 export interface RoleInfo {
+  id: number;
   name: string;
   label: string;
+  built_in: boolean;
   abilities: string[];
+  member_count: number;
 }
 
 export interface AbilityInfo {
@@ -248,6 +252,12 @@ export interface AbilityInfo {
   label: string;
   description: string;
   group: string;
+}
+
+export interface RolesResponse {
+  roles: RoleInfo[];
+  abilities: AbilityInfo[];
+  can: { manage: boolean };
 }
 
 export interface TestResult {

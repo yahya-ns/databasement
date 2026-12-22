@@ -80,7 +80,10 @@ func (s *Server) buildPrincipal(userID int64, requestedOrg sql.NullString, viaCo
 	if err != nil {
 		return nil, errUnauthenticated
 	}
-	abilityList := model.AbilitiesFor(user.Role, user.IsSuperAdmin)
+	abilityList, err := s.deps.Store.EffectiveAbilities(chosen.OrganizationID, userID, user.Role, user.IsSuperAdmin)
+	if err != nil {
+		return nil, errUnauthenticated
+	}
 	set := make(map[string]bool, len(abilityList))
 	for _, a := range abilityList {
 		set[a] = true
@@ -141,7 +144,8 @@ func (s *Server) superAdmin(next func(http.ResponseWriter, *http.Request, *princ
 	})
 }
 
-// userView is the safe user shape sent to the SPA.
+// userView is the safe user shape sent to the SPA. Abilities are effective in
+// the current organization; DirectAbilities are grants stored on the user.
 type userView struct {
 	ID              int64    `json:"id"`
 	Name            string   `json:"name"`
@@ -151,12 +155,15 @@ type userView struct {
 	Locale          string   `json:"locale"`
 	Role            string   `json:"role"`
 	Abilities       []string `json:"abilities"`
+	DirectAbilities []string `json:"direct_abilities"`
 }
 
-func makeUserView(u *model.User) userView {
-	abilities := model.AbilitiesFor(u.Role, u.IsSuperAdmin)
+func makeUserView(u *model.User, abilities, directAbilities []string) userView {
 	if abilities == nil {
 		abilities = []string{}
+	}
+	if directAbilities == nil {
+		directAbilities = []string{}
 	}
 	var verifiedAt *string
 	if u.EmailVerifiedAt != "" {
@@ -172,7 +179,21 @@ func makeUserView(u *model.User) userView {
 		Locale:          u.Locale,
 		Role:            u.Role,
 		Abilities:       abilities,
+		DirectAbilities: directAbilities,
 	}
+}
+
+// userViewFor resolves a user's effective and direct abilities in one org.
+func (s *Server) userViewFor(orgID string, u *model.User) (userView, error) {
+	effective, err := s.deps.Store.EffectiveAbilities(orgID, u.ID, u.Role, u.IsSuperAdmin)
+	if err != nil {
+		return userView{}, err
+	}
+	direct, err := s.deps.Store.DirectAbilities(orgID, u.ID)
+	if err != nil {
+		return userView{}, err
+	}
+	return makeUserView(u, effective, direct), nil
 }
 
 // authState is the session bootstrap payload the SPA fetches on load.
@@ -194,7 +215,11 @@ func (s *Server) buildState(p *principal, setupRequired bool) authState {
 		Version:       s.deps.Version,
 	}
 	if p != nil {
-		view := makeUserView(p.User)
+		direct, err := s.deps.Store.DirectAbilities(p.OrgID, p.User.ID)
+		if err != nil {
+			direct = []string{}
+		}
+		view := makeUserView(p.User, p.AbilityList, direct)
 		view.Role = p.Role
 		state.User = &view
 		state.Memberships = p.Memberships

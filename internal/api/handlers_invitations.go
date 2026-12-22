@@ -77,13 +77,13 @@ func (s *Server) sendInvitationEmail(r *http.Request, inv *model.Invitation, raw
 	return s.sendAuthMail(r.Context(), inv.Email, "You've been invited to join "+orgName, body)
 }
 
-func (s *Server) respondWithInvitation(w http.ResponseWriter, r *http.Request, p *principal, name, email, role string, isSuperAdmin bool) {
+func (s *Server) respondWithInvitation(w http.ResponseWriter, r *http.Request, p *principal, name, email, role string, abilities []string, isSuperAdmin bool) {
 	raw, hash, err := auth.NewToken()
 	if err != nil {
 		s.writeErr(w, err)
 		return
 	}
-	inv, err := s.deps.Store.CreateInvitation(p.OrgID, name, email, role, isSuperAdmin, hash, time.Now().UTC().Add(invitationTTL), p.User.ID)
+	inv, err := s.deps.Store.CreateInvitation(p.OrgID, name, email, role, abilities, isSuperAdmin, hash, time.Now().UTC().Add(invitationTTL), p.User.ID)
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrEmailTaken):
@@ -126,10 +126,11 @@ func (s *Server) handleListInvitations(w http.ResponseWriter, r *http.Request, p
 
 func (s *Server) handleCreateInvitation(w http.ResponseWriter, r *http.Request, p *principal) {
 	var in struct {
-		Name         string `json:"name"`
-		Email        string `json:"email"`
-		Role         string `json:"role"`
-		IsSuperAdmin *bool  `json:"is_super_admin"`
+		Name         string    `json:"name"`
+		Email        string    `json:"email"`
+		Role         string    `json:"role"`
+		Abilities    *[]string `json:"abilities"`
+		IsSuperAdmin *bool     `json:"is_super_admin"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeValidation(w, "Invalid request body.")
@@ -149,12 +150,26 @@ func (s *Server) handleCreateInvitation(w http.ResponseWriter, r *http.Request, 
 	if role == "" {
 		role = "viewer"
 	}
-	if !model.ValidRole(role) {
+	exists, err := s.deps.Store.RoleExists(role)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	if !exists {
 		writeValidation(w, "The selected role is invalid.")
 		return
 	}
+	var directAbilities []string
+	if in.Abilities != nil {
+		normalized, valid := normalizeAbilities(*in.Abilities)
+		if !valid {
+			writeValidation(w, "One or more selected abilities are invalid.")
+			return
+		}
+		directAbilities = normalized
+	}
 	superAdmin := p.IsSuperAdmin && in.IsSuperAdmin != nil && *in.IsSuperAdmin
-	s.respondWithInvitation(w, r, p, name, email, role, superAdmin)
+	s.respondWithInvitation(w, r, p, name, email, role, directAbilities, superAdmin)
 }
 
 func (s *Server) handleDeleteInvitation(w http.ResponseWriter, r *http.Request, p *principal) {

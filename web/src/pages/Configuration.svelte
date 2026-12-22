@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { Bell, Cog, RefreshCw, Save, Timer } from '@lucide/svelte';
+  import { Bell, Cog, RefreshCw, Save, ShieldCheck, Timer } from '@lucide/svelte';
   import { api } from '../lib/api';
   import { app } from '../lib/state.svelte';
   import Notifications from './Notifications.svelte';
+  import Roles from './Roles.svelte';
   import type {
     ApplicationSettings,
     ApplicationSettingsResponse,
@@ -29,7 +30,7 @@
   let error = $state('');
   let saving = $state(false);
   let savingBackup = $state(false);
-  let activeTab = $state<'application' | 'backup' | 'notifications'>('application');
+  let activeTab = $state<'application' | 'backup' | 'notifications' | 'roles'>('application');
 
   function normalizeBackupSettings(next: BackupSettings): BackupSettings {
     return {
@@ -158,6 +159,15 @@
       onclick={() => (activeTab = 'notifications')}
     >
       <Bell size={15} /> Notifications
+    </button>
+    <button
+      type="button"
+      role="tab"
+      class="tab gap-2 {activeTab === 'roles' ? 'tab-active' : ''}"
+      aria-selected={activeTab === 'roles'}
+      onclick={() => (activeTab = 'roles')}
+    >
+      <ShieldCheck size={15} /> Roles
     </button>
   </div>
 
@@ -426,5 +436,7 @@
     </section>
   {:else if activeTab === 'notifications'}
     <Notifications />
+  {:else if activeTab === 'roles'}
+    <Roles />
   {/if}
 </div>

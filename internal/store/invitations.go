@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -16,15 +17,16 @@ var ErrEmailTaken = errors.New("email already taken")
 // for the same email address.
 var ErrInvitationPending = errors.New("an invitation for this email is already pending")
 
-const invitationColumns = `id, organization_id, name, email, role, is_super_admin, token_hash, expires_at, accepted_at, invited_by_user_id, created_at, updated_at`
+const invitationColumns = `id, organization_id, name, email, role, is_super_admin, token_hash, expires_at, accepted_at, invited_by_user_id, created_at, updated_at, abilities`
 
 func scanInvitation(scan func(dest ...any) error) (*model.Invitation, error) {
 	inv := &model.Invitation{}
 	var super int
 	var accepted sql.NullString
 	var invitedBy sql.NullInt64
+	var rawAbilities string
 	if err := scan(&inv.ID, &inv.OrganizationID, &inv.Name, &inv.Email, &inv.Role, &super,
-		&inv.TokenHash, &inv.ExpiresAt, &accepted, &invitedBy, &inv.CreatedAt, &inv.UpdatedAt); err != nil {
+		&inv.TokenHash, &inv.ExpiresAt, &accepted, &invitedBy, &inv.CreatedAt, &inv.UpdatedAt, &rawAbilities); err != nil {
 		return nil, err
 	}
 	inv.IsSuperAdmin = super == 1
@@ -33,12 +35,18 @@ func scanInvitation(scan func(dest ...any) error) (*model.Invitation, error) {
 		id := invitedBy.Int64
 		inv.InvitedByUserID = &id
 	}
+	if rawAbilities != "" && json.Unmarshal([]byte(rawAbilities), &inv.Abilities) != nil {
+		inv.Abilities = nil
+	}
+	if inv.Abilities == nil {
+		inv.Abilities = []string{}
+	}
 	return inv, nil
 }
 
 // CreateInvitation stores a pending invitation for an email that has no
 // account yet and no other pending invitation.
-func (s *Store) CreateInvitation(orgID, name, email, role string, isSuperAdmin bool, tokenHash string, expiresAt time.Time, invitedByUserID int64) (*model.Invitation, error) {
+func (s *Store) CreateInvitation(orgID, name, email, role string, abilities []string, isSuperAdmin bool, tokenHash string, expiresAt time.Time, invitedByUserID int64) (*model.Invitation, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -78,10 +86,18 @@ func (s *Store) CreateInvitation(orgID, name, email, role string, isSuperAdmin b
 		UpdatedAt:       now,
 		Status:          "pending",
 	}
-	if _, err := tx.Exec(`INSERT INTO invitations (id, organization_id, name, email, role, is_super_admin, token_hash, expires_at, invited_by_user_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	abilities = cleanAbilities(abilities)
+	if abilities == nil {
+		abilities = []string{}
+	}
+	rawAbilities, err := json.Marshal(abilities)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`INSERT INTO invitations (id, organization_id, name, email, role, is_super_admin, token_hash, expires_at, invited_by_user_id, created_at, updated_at, abilities)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		inv.ID, inv.OrganizationID, inv.Name, inv.Email, inv.Role, boolInt(inv.IsSuperAdmin),
-		inv.TokenHash, inv.ExpiresAt, invitedByUserID, now, now); err != nil {
+		inv.TokenHash, inv.ExpiresAt, invitedByUserID, now, now, string(rawAbilities)); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -195,6 +211,11 @@ func (s *Store) AcceptInvitation(tokenHash, passwordHash string) (*model.Invitat
 	}
 	if _, err := tx.Exec(`INSERT INTO organization_user (organization_id, user_id, role) VALUES (?, ?, ?)`, inv.OrganizationID, userID, inv.Role); err != nil {
 		return nil, nil, err
+	}
+	for _, ability := range cleanAbilities(inv.Abilities) {
+		if _, err := tx.Exec(`INSERT INTO user_abilities (user_id, organization_id, ability) VALUES (?, ?, ?)`, userID, inv.OrganizationID, ability); err != nil {
+			return nil, nil, err
+		}
 	}
 	if _, err := tx.Exec(`UPDATE invitations SET accepted_at = ?, updated_at = ? WHERE id = ?`, now, now, inv.ID); err != nil {
 		return nil, nil, err

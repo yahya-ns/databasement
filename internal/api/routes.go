@@ -94,6 +94,13 @@ func (s *Server) routes() {
 	m.HandleFunc("PUT /api/v1/users/{id}", s.ability(model.AbilityManageUsers, s.handleUpdateUser))
 	m.HandleFunc("DELETE /api/v1/users/{id}", s.ability(model.AbilityManageUsers, s.handleDeleteUser))
 
+	// ---- Roles & abilities ----
+	m.HandleFunc("GET /api/v1/roles", s.authed(s.handleListRoles))
+	m.HandleFunc("POST /api/v1/roles", s.superAdmin(s.handleCreateRole))
+	m.HandleFunc("PUT /api/v1/roles/{id}", s.superAdmin(s.handleUpdateRole))
+	m.HandleFunc("DELETE /api/v1/roles/{id}", s.superAdmin(s.handleDeleteRole))
+	m.HandleFunc("GET /api/v1/abilities", s.authed(s.handleListAbilities))
+
 	// ---- Invitations ----
 	m.HandleFunc("GET /api/v1/invitations", s.authed(s.handleListInvitations))
 	m.HandleFunc("POST /api/v1/invitations", s.ability(model.AbilityManageUsers, s.handleCreateInvitation))

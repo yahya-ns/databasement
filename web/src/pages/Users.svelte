@@ -18,6 +18,7 @@
   let name = $state('');
   let email = $state('');
   let role = $state('viewer');
+  let directAbilities = $state<string[]>([]);
   let password = $state('');
   let passwordConfirmation = $state('');
   let formSuperAdmin = $state(false);
@@ -32,6 +33,7 @@
   const callerIsSuper = $derived(app.user?.is_super_admin === true);
   const abilityLabels = $derived(new Map(abilities.map((a) => [a.name, a.label])));
   const selectedRole = $derived(roles.find((r) => r.name === role) ?? null);
+  const abilityGroups = $derived(groupAbilities(abilities));
   const visibleInvitations = $derived(invitations.filter((inv) => inv.status !== 'accepted'));
   const canSave = $derived(
     name.trim() !== '' &&
@@ -67,11 +69,30 @@
     return roles.find((r) => r.name === name)?.label ?? name;
   }
 
+  function groupAbilities(list: AbilityInfo[]): { label: string; abilities: AbilityInfo[] }[] {
+    const groups = new Map<string, AbilityInfo[]>();
+    for (const ability of list) {
+      const group = ability.group || 'Other';
+      if (!groups.has(group)) {
+        groups.set(group, []);
+      }
+      groups.get(group)!.push(ability);
+    }
+    return [...groups.entries()].map(([groupLabel, groupAbilities]) => ({ label: groupLabel, abilities: groupAbilities }));
+  }
+
+  function toggleDirectAbility(name: string) {
+    directAbilities = directAbilities.includes(name)
+      ? directAbilities.filter((item) => item !== name)
+      : [...directAbilities, name];
+  }
+
   function openCreate() {
     editing = null;
     name = '';
     email = '';
     role = roles.find((r) => r.name === 'viewer')?.name ?? roles[0]?.name ?? 'viewer';
+    directAbilities = [];
     password = '';
     passwordConfirmation = '';
     formSuperAdmin = false;
@@ -84,6 +105,7 @@
     name = user.name;
     email = user.email;
     role = user.role || 'viewer';
+    directAbilities = [...(user.direct_abilities ?? [])];
     password = '';
     passwordConfirmation = '';
     formSuperAdmin = user.is_super_admin;
@@ -107,6 +129,7 @@
         name: name.trim(),
         email: email.trim(),
         role,
+        abilities: directAbilities,
       };
       if (editing) {
         payload.password = password;
@@ -480,6 +503,36 @@
         </div>
       {/if}
     </label>
+
+    <div class="space-y-3">
+      <div>
+        <div class="text-sm font-medium">Direct abilities</div>
+        <p class="mt-0.5 text-xs text-base-content/60">
+          Extra abilities granted to this user in this organization on top of their role.
+        </p>
+      </div>
+      {#each abilityGroups as group (group.label)}
+        <div class="rounded-box border border-base-300 bg-base-200/40 p-3">
+          <div class="mb-2 text-xs font-semibold tracking-wide text-base-content/60 uppercase">{group.label}</div>
+          <div class="grid gap-2 sm:grid-cols-2">
+            {#each group.abilities as ability (ability.name)}
+              <label class="flex cursor-pointer items-start gap-2 rounded-box p-1 hover:bg-base-200">
+                <input
+                  type="checkbox"
+                  class="checkbox checkbox-primary checkbox-sm mt-0.5"
+                  checked={directAbilities.includes(ability.name)}
+                  onchange={() => toggleDirectAbility(ability.name)}
+                />
+                <span>
+                  <span class="block text-sm font-medium">{ability.label}</span>
+                  <span class="block text-xs text-base-content/60">{ability.description}</span>
+                </span>
+              </label>
+            {/each}
+          </div>
+        </div>
+      {/each}
+    </div>
 
     {#if callerIsSuper}
       <label class="flex cursor-pointer items-start gap-3 rounded-box border border-base-300 p-3">

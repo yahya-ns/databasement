@@ -10,21 +10,6 @@ import (
 	"databasement/internal/store"
 )
 
-type roleView struct {
-	Name      string   `json:"name"`
-	Label     string   `json:"label"`
-	Abilities []string `json:"abilities"`
-}
-
-func roleViews() []roleView {
-	out := make([]roleView, 0, len(model.RoleOrder))
-	for _, name := range model.RoleOrder {
-		abilities := append([]string{}, model.RoleAbilities[name]...)
-		out = append(out, roleView{Name: name, Label: model.RoleLabel(name), Abilities: abilities})
-	}
-	return out
-}
-
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request, p *principal) {
 	users, err := s.deps.Store.ListUsers(p.OrgID)
 	if err != nil {
@@ -33,23 +18,38 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request, p *prin
 	}
 	views := make([]userView, 0, len(users))
 	for i := range users {
-		views = append(views, makeUserView(&users[i]))
+		view, err := s.userViewFor(p.OrgID, &users[i])
+		if err != nil {
+			s.writeErr(w, err)
+			return
+		}
+		views = append(views, view)
+	}
+	roles, err := s.deps.Store.ListRoles()
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	roleList := make([]roleView, 0, len(roles))
+	for i := range roles {
+		roleList = append(roleList, makeRoleView(&roles[i]))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"users":     views,
-		"roles":     roleViews(),
+		"roles":     roleList,
 		"abilities": model.Abilities,
 	})
 }
 
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request, p *principal) {
 	var in struct {
-		Name                 string `json:"name"`
-		Email                string `json:"email"`
-		Password             string `json:"password"`
-		PasswordConfirmation string `json:"password_confirmation"`
-		Role                 string `json:"role"`
-		IsSuperAdmin         *bool  `json:"is_super_admin"`
+		Name                 string    `json:"name"`
+		Email                string    `json:"email"`
+		Password             string    `json:"password"`
+		PasswordConfirmation string    `json:"password_confirmation"`
+		Role                 string    `json:"role"`
+		Abilities            *[]string `json:"abilities"`
+		IsSuperAdmin         *bool     `json:"is_super_admin"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeValidation(w, "Invalid request body.")
@@ -76,13 +76,27 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request, p *pri
 	if role == "" {
 		role = "viewer"
 	}
-	if !model.ValidRole(role) {
+	exists, err := s.deps.Store.RoleExists(role)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	if !exists {
 		writeValidation(w, "The selected role is invalid.")
 		return
 	}
+	var directAbilities []string
+	if in.Abilities != nil {
+		normalized, valid := normalizeAbilities(*in.Abilities)
+		if !valid {
+			writeValidation(w, "One or more selected abilities are invalid.")
+			return
+		}
+		directAbilities = normalized
+	}
 	superAdmin := p.IsSuperAdmin && in.IsSuperAdmin != nil && *in.IsSuperAdmin
 	if in.Password == "" && in.PasswordConfirmation == "" {
-		s.respondWithInvitation(w, r, p, name, email, role, superAdmin)
+		s.respondWithInvitation(w, r, p, name, email, role, directAbilities, superAdmin)
 		return
 	}
 	if in.Password != in.PasswordConfirmation {
@@ -99,8 +113,19 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request, p *pri
 		s.writeErr(w, err)
 		return
 	}
+	if in.Abilities != nil {
+		if err := s.deps.Store.SetUserAbilities(p.OrgID, created.ID, directAbilities); err != nil {
+			s.writeErr(w, err)
+			return
+		}
+	}
 	s.notifyVerificationEmail(r, created)
-	writeJSON(w, http.StatusCreated, map[string]any{"user": makeUserView(created)})
+	view, err := s.userViewFor(p.OrgID, created)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"user": view})
 }
 
 func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, p *principal) {
@@ -119,12 +144,13 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, p *pri
 		return
 	}
 	var in struct {
-		Name                 string `json:"name"`
-		Email                string `json:"email"`
-		Role                 string `json:"role"`
-		Password             string `json:"password"`
-		PasswordConfirmation string `json:"password_confirmation"`
-		IsSuperAdmin         *bool  `json:"is_super_admin"`
+		Name                 string    `json:"name"`
+		Email                string    `json:"email"`
+		Role                 string    `json:"role"`
+		Abilities            *[]string `json:"abilities"`
+		Password             string    `json:"password"`
+		PasswordConfirmation string    `json:"password_confirmation"`
+		IsSuperAdmin         *bool     `json:"is_super_admin"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeValidation(w, "Invalid request body.")
@@ -151,9 +177,23 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, p *pri
 	if role == "" {
 		role = target.Role
 	}
-	if !model.ValidRole(role) {
+	exists, err := s.deps.Store.RoleExists(role)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	if !exists {
 		writeValidation(w, "The selected role is invalid.")
 		return
+	}
+	var directAbilities []string
+	if in.Abilities != nil {
+		normalized, valid := normalizeAbilities(*in.Abilities)
+		if !valid {
+			writeValidation(w, "One or more selected abilities are invalid.")
+			return
+		}
+		directAbilities = normalized
 	}
 	wantSuper := target.IsSuperAdmin
 	if p.IsSuperAdmin && in.IsSuperAdmin != nil {
@@ -191,6 +231,12 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, p *pri
 		s.writeErr(w, err)
 		return
 	}
+	if in.Abilities != nil {
+		if err := s.deps.Store.SetUserAbilities(p.OrgID, target.ID, directAbilities); err != nil {
+			s.writeErr(w, err)
+			return
+		}
+	}
 	if wantSuper != target.IsSuperAdmin {
 		if err := s.deps.Store.SetSuperAdmin(target.ID, wantSuper); err != nil {
 			s.writeErr(w, err)
@@ -214,7 +260,12 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, p *pri
 		s.writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": makeUserView(updated)})
+	view, err := s.userViewFor(p.OrgID, updated)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": view})
 }
 
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request, p *principal) {

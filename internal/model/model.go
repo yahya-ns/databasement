@@ -319,58 +319,39 @@ var Abilities = []AbilityInfo{
 	{AbilityManageUsers, "Manage users", "Invite, edit and remove users in the organization.", "Configuration"},
 }
 
-// RoleAbilities maps built-in role names to the abilities they grant. These
-// mirror the seeded defaults of the original application.
-var RoleAbilities = map[string][]string{
-	"admin": {
-		AbilityRunBackups, AbilityDownloadSnapshots, AbilityDeleteSnapshots,
-		AbilityOperateRestores, AbilityUseAdminer, AbilityManageDatabaseServers,
-		AbilityManageVolumes, AbilityManageAgents, AbilityManageBackupSettings,
-		AbilityManageNotifications, AbilityManageUsers,
-	},
-	"member": {
-		AbilityRunBackups, AbilityDownloadSnapshots, AbilityDeleteSnapshots,
-		AbilityOperateRestores, AbilityUseAdminer, AbilityManageDatabaseServers,
-		AbilityManageVolumes, AbilityManageAgents,
-	},
-	"operator": {
-		AbilityRunBackups, AbilityDownloadSnapshots, AbilityOperateRestores,
-	},
-	"viewer": {},
-}
-
-// RoleOrder is the display order of built-in roles.
-var RoleOrder = []string{"admin", "member", "operator", "viewer"}
-
-// ValidRole reports whether name is a built-in role.
-func ValidRole(name string) bool {
-	_, ok := RoleAbilities[name]
-	return ok
-}
-
-// RoleLabel returns the display label for a role name.
-func RoleLabel(name string) string {
-	if name == "" {
-		return ""
+// AllAbilityNames returns the sorted catalogue ability names.
+func AllAbilityNames() []string {
+	names := make([]string, 0, len(Abilities))
+	for _, a := range Abilities {
+		names = append(names, a.Name)
 	}
-	return strings.ToUpper(name[:1]) + name[1:]
-}
-
-// AbilitiesFor resolves the effective abilities of a user in an organization.
-// Super admins implicitly hold every catalogue ability.
-func AbilitiesFor(role string, superAdmin bool) []string {
-	if superAdmin {
-		names := make([]string, 0, len(Abilities))
-		for _, a := range Abilities {
-			names = append(names, a.Name)
-		}
-		sort.Strings(names)
-		return names
-	}
-	granted := RoleAbilities[role]
-	names := append([]string(nil), granted...)
 	sort.Strings(names)
 	return names
+}
+
+// ValidAbility reports whether name is in the code-defined ability catalogue.
+func ValidAbility(name string) bool {
+	for _, a := range Abilities {
+		if a.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// RoleOrder is the display order of the built-in roles.
+var RoleOrder = []string{"admin", "member", "operator", "viewer"}
+
+// Role is a global role definition and the abilities it grants.
+type Role struct {
+	ID          int64    `json:"id"`
+	Name        string   `json:"name"`
+	Label       string   `json:"label"`
+	BuiltIn     bool     `json:"built_in"`
+	Abilities   []string `json:"abilities"`
+	MemberCount int      `json:"member_count"`
+	CreatedAt   string   `json:"created_at,omitempty"`
+	UpdatedAt   string   `json:"updated_at,omitempty"`
 }
 
 // Setting keys stored in the global settings table.
@@ -482,19 +463,20 @@ type User struct {
 
 // Invitation is a pending request for a new account in one organization.
 type Invitation struct {
-	ID              string `json:"id"`
-	OrganizationID  string `json:"organization_id"`
-	Name            string `json:"name"`
-	Email           string `json:"email"`
-	Role            string `json:"role"`
-	IsSuperAdmin    bool   `json:"is_super_admin"`
-	TokenHash       string `json:"-"`
-	ExpiresAt       string `json:"expires_at"`
-	AcceptedAt      string `json:"accepted_at"`
-	InvitedByUserID *int64 `json:"invited_by_user_id"`
-	CreatedAt       string `json:"created_at"`
-	UpdatedAt       string `json:"updated_at"`
-	Status          string `json:"status"`
+	ID              string   `json:"id"`
+	OrganizationID  string   `json:"organization_id"`
+	Name            string   `json:"name"`
+	Email           string   `json:"email"`
+	Role            string   `json:"role"`
+	Abilities       []string `json:"abilities"`
+	IsSuperAdmin    bool     `json:"is_super_admin"`
+	TokenHash       string   `json:"-"`
+	ExpiresAt       string   `json:"expires_at"`
+	AcceptedAt      string   `json:"accepted_at"`
+	InvitedByUserID *int64   `json:"invited_by_user_id"`
+	CreatedAt       string   `json:"created_at"`
+	UpdatedAt       string   `json:"updated_at"`
+	Status          string   `json:"status"`
 }
 
 // Agent is a remote backup runner registered in an organization.
