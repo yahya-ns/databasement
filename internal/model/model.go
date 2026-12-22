@@ -366,8 +366,15 @@ func AbilitiesFor(role string, superAdmin bool) []string {
 
 // Setting keys stored in the global settings table.
 const (
-	SettingAdminerEnabled = "app.adminer_enabled"
+	SettingAdminerEnabled     = "app.adminer_enabled"
+	SettingVerifyFiles        = "backup.verify_files"
+	SettingVerifyFilesCron    = "backup.verify_files_cron"
+	SettingVerifyFilesLastRun = "backup.verify_files_last_run"
 )
+
+// DefaultVerifyFilesCron is the schedule used when backup.verify_files_cron is
+// not configured: daily at 05:00, matching the original application.
+const DefaultVerifyFilesCron = "0 5 * * *"
 
 // ApplicationSettings are the runtime application settings editable from the
 // Configuration screen. Environment variables are read-only and reported
@@ -548,14 +555,15 @@ func (b *Backup) VolumeIDs() []string {
 
 // SnapshotFile records a copy of a snapshot archive on a volume.
 type SnapshotFile struct {
-	ID         string  `json:"id"`
-	SnapshotID string  `json:"snapshot_id"`
-	VolumeID   *string `json:"volume_id"`
-	VolumeName string  `json:"volume_name"`
-	Status     string  `json:"status"`
-	FileExists bool    `json:"file_exists"`
-	Error      string  `json:"error"`
-	CreatedAt  string  `json:"created_at"`
+	ID             string  `json:"id"`
+	SnapshotID     string  `json:"snapshot_id"`
+	VolumeID       *string `json:"volume_id"`
+	VolumeName     string  `json:"volume_name"`
+	Status         string  `json:"status"`
+	FileExists     bool    `json:"file_exists"`
+	FileVerifiedAt *string `json:"file_verified_at"`
+	Error          string  `json:"error"`
+	CreatedAt      string  `json:"created_at"`
 }
 
 // Snapshot is a stored backup archive.
@@ -579,7 +587,19 @@ type Snapshot struct {
 	StartedAt         string         `json:"started_at"`
 	CreatedAt         string         `json:"created_at"`
 	ServerName        string         `json:"server_name"`
+	FileMissing       bool           `json:"file_missing"`
 	Files             []SnapshotFile `json:"files"`
+}
+
+// HasExistingFile reports whether at least one completed copy of the snapshot
+// is still marked as present on a volume.
+func (s *Snapshot) HasExistingFile() bool {
+	for _, f := range s.Files {
+		if f.Status == "completed" && f.FileExists {
+			return true
+		}
+	}
+	return false
 }
 
 // Job is a backup, restore or discovery work item.

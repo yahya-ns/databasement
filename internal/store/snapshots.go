@@ -45,7 +45,7 @@ func (s *Store) scanSnapshot(row rowScanner) (*model.Snapshot, error) {
 }
 
 func (s *Store) loadSnapshotFiles(snap *model.Snapshot) error {
-	rows, err := s.db.Query(`SELECT id, snapshot_id, volume_id, volume_name, status, file_exists, error, created_at
+	rows, err := s.db.Query(`SELECT id, snapshot_id, volume_id, volume_name, status, file_exists, file_verified_at, error, created_at
 		FROM snapshot_files WHERE snapshot_id = ? ORDER BY created_at ASC`, snap.ID)
 	if err != nil {
 		return err
@@ -55,15 +55,21 @@ func (s *Store) loadSnapshotFiles(snap *model.Snapshot) error {
 	for rows.Next() {
 		var f model.SnapshotFile
 		var volumeID sql.NullString
+		var verifiedAt sql.NullString
 		var exists int
-		if err := rows.Scan(&f.ID, &f.SnapshotID, &volumeID, &f.VolumeName, &f.Status, &exists, &f.Error, &f.CreatedAt); err != nil {
+		if err := rows.Scan(&f.ID, &f.SnapshotID, &volumeID, &f.VolumeName, &f.Status, &exists, &verifiedAt, &f.Error, &f.CreatedAt); err != nil {
 			return err
 		}
 		f.VolumeID = ptrString(volumeID)
 		f.FileExists = exists == 1
+		f.FileVerifiedAt = ptrString(verifiedAt)
 		snap.Files = append(snap.Files, f)
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	snap.FileMissing = len(snap.Files) > 0 && !snap.HasExistingFile()
+	return nil
 }
 
 // ListSnapshots lists snapshots of an organization, newest first.
@@ -263,5 +269,58 @@ func (s *Store) DeleteSnapshotRow(orgID, id string) error {
 // removed.
 func (s *Store) MarkSnapshotFileMissing(fileID string) error {
 	_, err := s.db.Exec(`UPDATE snapshot_files SET status = 'deleted', file_exists = 0 WHERE id = ?`, fileID)
+	return err
+}
+
+// ListSnapshotsForVerification returns every snapshot with a stored filename
+// and its files. An empty orgID covers all organizations.
+func (s *Store) ListSnapshotsForVerification(orgID string) ([]model.Snapshot, error) {
+	query := snapshotSelect + ` WHERE snap.filename != ''`
+	args := []any{}
+	if orgID != "" {
+		query += ` AND snap.organization_id = ?`
+		args = append(args, orgID)
+	}
+	query += ` ORDER BY snap.created_at ASC, snap.id ASC`
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.Snapshot
+	for rows.Next() {
+		snap, err := s.scanSnapshot(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, *snap)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if err := s.loadSnapshotFiles(&out[i]); err != nil {
+			return nil, err
+		}
+	}
+	if out == nil {
+		out = []model.Snapshot{}
+	}
+	return out, nil
+}
+
+// SetSnapshotFileVerification records the result of checking whether a stored
+// copy still exists on its volume.
+func (s *Store) SetSnapshotFileVerification(fileID string, exists bool, verifiedAt string) error {
+	_, err := s.db.Exec(`UPDATE snapshot_files SET file_exists = ?, file_verified_at = ? WHERE id = ?`,
+		boolInt(exists), verifiedAt, fileID)
+	return err
+}
+
+// MarkSnapshotFileVerified stamps the verification time without changing the
+// known existence state, used when the volume could not be reached.
+func (s *Store) MarkSnapshotFileVerified(fileID, verifiedAt string) error {
+	_, err := s.db.Exec(`UPDATE snapshot_files SET file_verified_at = ? WHERE id = ?`, verifiedAt, fileID)
 	return err
 }

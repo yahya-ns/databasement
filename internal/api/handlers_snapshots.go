@@ -143,3 +143,12 @@ func (s *Server) handleSnapshotRestore(w http.ResponseWriter, r *http.Request, p
 	hydrateJob(job)
 	writeJSON(w, http.StatusCreated, map[string]any{"job": job})
 }
+
+func (s *Server) handleVerifySnapshotFiles(w http.ResponseWriter, r *http.Request, p *principal) {
+	result, err := s.deps.Jobs.VerifySnapshotFiles(r.Context(), p.OrgID)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"result": result})
+}

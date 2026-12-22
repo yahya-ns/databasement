@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    AlertTriangle,
     Camera,
     Download,
     Lock,
@@ -8,6 +9,7 @@
     RefreshCw,
     RotateCcw,
     Search,
+    ShieldCheck,
     Trash2,
   } from '@lucide/svelte';
   import Modal from '../components/Modal.svelte';
@@ -22,7 +24,7 @@
   } from '../lib/format';
   import { navigate } from '../lib/router.svelte';
   import { app } from '../lib/state.svelte';
-  import type { DatabaseServer, Snapshot } from '../lib/types';
+  import type { DatabaseServer, Snapshot, VerifySnapshotFilesResult } from '../lib/types';
 
   let snapshots = $state<Snapshot[]>([]);
   let servers = $state<DatabaseServer[]>([]);
@@ -30,22 +32,31 @@
   let error = $state('');
   let search = $state('');
   let serverFilter = $state('');
+  let fileFilter = $state<'' | 'missing' | 'present'>('');
 
   let restoreTarget = $state<Snapshot | null>(null);
   let commentTarget = $state<Snapshot | null>(null);
   let commentDraft = $state('');
   let savingComment = $state(false);
+  let verifying = $state(false);
   let busyId = $state('');
 
   const canDownload = $derived(app.can('download-snapshots'));
   const canDelete = $derived(app.can('delete-snapshots'));
   const canRestore = $derived(app.can('operate-restores'));
   const canComment = $derived(app.can('run-backups'));
+  const canVerify = $derived(app.can('manage-backup-settings'));
 
   const filtered = $derived.by(() => {
     const term = search.trim().toLowerCase();
     return snapshots.filter((snap) => {
       if (serverFilter && snap.database_server_id !== serverFilter) {
+        return false;
+      }
+      if (fileFilter === 'missing' && !snap.file_missing) {
+        return false;
+      }
+      if (fileFilter === 'present' && snap.file_missing) {
         return false;
       }
       if (!term) {
@@ -147,6 +158,28 @@
     }
   }
 
+  async function verifyFiles() {
+    verifying = true;
+    try {
+      const res = await api.post<{ result: VerifySnapshotFilesResult }>('/api/v1/snapshots/verify');
+      const result = res.result;
+      await load();
+      const newly = result.newly_missing > 0 ? ` (${result.newly_missing} newly missing)` : '';
+      if (result.missing_files > 0) {
+        app.toast(
+          `Checked ${result.files} file(s) across ${result.snapshots} snapshot(s): ${result.missing_files} missing${newly}.`,
+          'error'
+        );
+      } else {
+        app.toast(`Checked ${result.files} file(s) across ${result.snapshots} snapshot(s): all files present.`);
+      }
+    } catch (err) {
+      app.notifyError(err);
+    } finally {
+      verifying = false;
+    }
+  }
+
   function finishRestore() {
     restoreTarget = null;
     navigate('/jobs');
@@ -159,9 +192,21 @@
       <h1 class="text-2xl font-bold tracking-tight">Snapshots</h1>
       <p class="mt-1 text-sm text-base-content/60">Every backup archive stored by this organization.</p>
     </div>
-    <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
-      <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
-    </button>
+    <div class="flex flex-wrap items-center gap-2">
+      {#if canVerify}
+        <button type="button" class="btn btn-ghost btn-sm" onclick={verifyFiles} disabled={verifying}>
+          {#if verifying}
+            <span class="loading loading-spinner loading-xs"></span>
+          {:else}
+            <ShieldCheck size={15} />
+          {/if}
+          Verify files
+        </button>
+      {/if}
+      <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
+        <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+      </button>
+    </div>
   </div>
 
   {#if error}
@@ -181,6 +226,11 @@
             {#each servers as server (server.id)}
               <option value={server.id}>{server.name}</option>
             {/each}
+          </select>
+          <select class="select select-bordered select-sm w-full max-w-[12rem]" bind:value={fileFilter} aria-label="Filter by file status">
+            <option value="">All files</option>
+            <option value="missing">File missing</option>
+            <option value="present">Files present</option>
           </select>
         </div>
         <div class="text-xs text-base-content/50">
@@ -228,6 +278,14 @@
                       <span class="badge badge-outline badge-xs">{databaseTypeLabel(snap.database_type)}</span>
                       {#if snap.locked}
                         <span class="badge badge-warning badge-xs gap-1"><Lock size={10} /> locked</span>
+                      {/if}
+                      {#if snap.file_missing}
+                        <span
+                          class="badge badge-error badge-xs gap-1"
+                          title="At least one snapshot copy is missing on its storage volume. Run 'Verify files' to refresh this status."
+                        >
+                          <AlertTriangle size={10} /> File missing
+                        </span>
                       {/if}
                     </div>
                   </td>

@@ -47,11 +47,20 @@ func run() error {
 			mode = "serve"
 		case "agent":
 			mode = "agent"
+		case "verify-files":
+			if len(os.Args) > 2 && (os.Args[2] == "--help" || os.Args[2] == "-h") {
+				printVerifyFilesUsage()
+				return nil
+			}
+			mode = "verify-files"
+		case "help", "--help", "-h":
+			printUsage()
+			return nil
 		case "version", "--version", "-v":
 			fmt.Printf("databasement %s (%s)\n", config.Version, commit)
 			return nil
 		default:
-			return fmt.Errorf("unknown command %q (usage: databasement [serve|agent|version])", os.Args[1])
+			return fmt.Errorf("unknown command %q (usage: databasement [serve|agent|verify-files|version])", os.Args[1])
 		}
 	}
 
@@ -66,10 +75,69 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if mode == "agent" {
+	switch mode {
+	case "agent":
 		return runAgent(ctx, cfg, logger)
+	case "verify-files":
+		return runVerifyFiles(ctx, cfg, logger)
+	default:
+		return runServer(ctx, cfg, logger)
 	}
-	return runServer(ctx, cfg, logger)
+}
+
+func printUsage() {
+	fmt.Fprintln(os.Stdout, "Usage: databasement [command]")
+	fmt.Fprintln(os.Stdout, "")
+	fmt.Fprintln(os.Stdout, "Commands:")
+	fmt.Fprintln(os.Stdout, "  serve          Start the web server, embedded workers and scheduler (default)")
+	fmt.Fprintln(os.Stdout, "  agent          Start the remote agent loop")
+	fmt.Fprintln(os.Stdout, "  verify-files   Verify that snapshot files still exist on their volumes")
+	fmt.Fprintln(os.Stdout, "  version        Print the version and build commit")
+}
+
+func printVerifyFilesUsage() {
+	fmt.Fprintln(os.Stdout, "Usage: databasement verify-files")
+	fmt.Fprintln(os.Stdout, "")
+	fmt.Fprintln(os.Stdout, "Checks every stored snapshot copy on its volume, marks missing files and")
+	fmt.Fprintln(os.Stdout, "records the verification time. Runs without starting the HTTP server or worker.")
+}
+
+// runVerifyFiles opens the store directly and verifies every organization's
+// snapshot files without starting the server, workers or scheduler.
+func runVerifyFiles(ctx context.Context, cfg *config.Config, logger *log.Logger) error {
+	if err := cfg.EnsureDataDir(); err != nil {
+		return err
+	}
+	cipher, err := cryptox.LoadOrCreateKey(cfg.AppKey, filepath.Join(cfg.DataDir, "app.key"))
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(cfg.DBPath, cipher)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	svc := jobs.New(st, engine.New(), logger, 1)
+	orgs, err := st.ListOrganizations()
+	if err != nil {
+		return err
+	}
+	failed := false
+	for _, org := range orgs {
+		result, verifyErr := svc.VerifySnapshotFiles(ctx, org.ID)
+		if verifyErr != nil {
+			logger.Printf("verify-files: organization %s (%s): %v", org.Name, org.ID, verifyErr)
+			failed = true
+			continue
+		}
+		fmt.Fprintf(os.Stdout, "Organization %s: %d snapshot(s), %d file(s) checked, %d missing (%d newly missing)\n",
+			org.Name, result.Snapshots, result.Files, result.MissingFiles, result.NewlyMissing)
+	}
+	if failed {
+		return fmt.Errorf("snapshot file verification failed for one or more organizations")
+	}
+	return nil
 }
 
 func runAgent(ctx context.Context, cfg *config.Config, logger *log.Logger) error {

@@ -155,6 +155,25 @@ func (l *localFilesystem) DeleteFile(ctx context.Context, remoteName string) err
 	return nil
 }
 
+// Exists reports whether remoteName is present in the volume directory.
+func (l *localFilesystem) Exists(ctx context.Context, remoteName string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	target, err := l.target(remoteName)
+	if err != nil {
+		return false, err
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("stat stored file: %w", err)
+	}
+	return !info.IsDir(), nil
+}
+
 // TestConnection writes a probe file, reads it back and deletes it.
 func (l *localFilesystem) TestConnection(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {

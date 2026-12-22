@@ -23,6 +23,7 @@ func (s *Service) schedulerLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			s.RunDueSchedules(ctx)
+			s.RunDueSnapshotVerification(ctx)
 		}
 	}
 }

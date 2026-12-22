@@ -19,6 +19,7 @@ type Filesystem interface {
 	GetFile(ctx context.Context, remoteName, localPath string) error
 	OpenReader(ctx context.Context, remoteName string) (io.ReadCloser, error)
 	DeleteFile(ctx context.Context, remoteName string) error
+	Exists(ctx context.Context, remoteName string) (bool, error)
 	TestConnection(ctx context.Context) error
 }
 
@@ -132,6 +133,15 @@ func DeleteFile(ctx context.Context, vol VolumeConfig, remoteName string) error 
 		return err
 	}
 	return fs.DeleteFile(ctx, remoteName)
+}
+
+// FileExists reports whether remoteName is present on the volume.
+func FileExists(ctx context.Context, vol VolumeConfig, remoteName string) (bool, error) {
+	fs, err := filesystemFor(vol)
+	if err != nil {
+		return false, err
+	}
+	return fs.Exists(ctx, remoteName)
 }
 
 // TestVolume verifies that the volume can be written to.

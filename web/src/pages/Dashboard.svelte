@@ -9,6 +9,7 @@
     HardDrive,
     Plus,
     RefreshCw,
+    ShieldCheck,
   } from '@lucide/svelte';
   import { api } from '../lib/api';
   import {
@@ -20,11 +21,12 @@
   } from '../lib/format';
   import { navigate } from '../lib/router.svelte';
   import { app } from '../lib/state.svelte';
-  import type { DashboardData, DailyPoint } from '../lib/types';
+  import type { DashboardData, DailyPoint, VerifySnapshotFilesResult } from '../lib/types';
 
   let data = $state<DashboardData | null>(null);
   let loading = $state(true);
   let error = $state('');
+  let verifying = $state(false);
 
   async function load() {
     loading = true;
@@ -35,6 +37,28 @@
       error = err instanceof Error ? err.message : 'Unable to load the dashboard.';
     } finally {
       loading = false;
+    }
+  }
+
+  async function verifyFiles() {
+    verifying = true;
+    try {
+      const res = await api.post<{ result: VerifySnapshotFilesResult }>('/api/v1/snapshots/verify');
+      const result = res.result;
+      await load();
+      const newly = result.newly_missing > 0 ? ` (${result.newly_missing} newly missing)` : '';
+      if (result.missing_files > 0) {
+        app.toast(
+          `Checked ${result.files} file(s) across ${result.snapshots} snapshot(s): ${result.missing_files} missing${newly}.`,
+          'error'
+        );
+      } else {
+        app.toast(`Checked ${result.files} file(s) across ${result.snapshots} snapshot(s): all files present.`);
+      }
+    } catch (err) {
+      app.notifyError(err);
+    } finally {
+      verifying = false;
     }
   }
 
@@ -62,6 +86,16 @@
       <p class="mt-1 text-sm text-base-content/60">Overview of backups, storage and recent activity in this organization.</p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
+      {#if app.can('manage-backup-settings')}
+        <button type="button" class="btn btn-ghost btn-sm" onclick={verifyFiles} disabled={verifying}>
+          {#if verifying}
+            <span class="loading loading-spinner loading-xs"></span>
+          {:else}
+            <ShieldCheck size={15} />
+          {/if}
+          Verify files
+        </button>
+      {/if}
       <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
         <RefreshCw size={15} class={loading ? 'animate-spin' : ''} />
         Refresh
@@ -180,7 +214,17 @@
                         <div class="text-[11px] text-base-content/50">{databaseTypeLabel(snap.database_type)}</div>
                       </td>
                       <td class="text-xs">{snap.server_name || '—'}</td>
-                      <td class="text-xs">{formatBytes(snap.file_size)}</td>
+                      <td class="text-xs">
+                        {formatBytes(snap.file_size)}
+                        {#if snap.file_missing}
+                          <span
+                            class="badge badge-error badge-xs ml-1 gap-1"
+                            title="The snapshot archive could not be found on its storage volume. Run 'Verify files' to refresh this status."
+                          >
+                            <AlertTriangle size={10} /> File missing
+                          </span>
+                        {/if}
+                      </td>
                       <td class="text-xs whitespace-nowrap">{formatDate(snap.created_at)}</td>
                     </tr>
                   {/each}

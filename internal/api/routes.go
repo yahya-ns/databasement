@@ -54,6 +54,7 @@ func (s *Server) routes() {
 
 	// ---- Snapshots ----
 	m.HandleFunc("GET /api/v1/snapshots", s.authed(s.handleListSnapshots))
+	m.HandleFunc("POST /api/v1/snapshots/verify", s.ability(model.AbilityManageBackupSettings, s.handleVerifySnapshotFiles))
 	m.HandleFunc("GET /api/v1/snapshots/{id}", s.authed(s.handleGetSnapshot))
 	m.HandleFunc("DELETE /api/v1/snapshots/{id}", s.ability(model.AbilityDeleteSnapshots, s.handleDeleteSnapshot))
 	m.HandleFunc("POST /api/v1/snapshots/{id}/comment", s.ability(model.AbilityRunBackups, s.handleSnapshotComment))

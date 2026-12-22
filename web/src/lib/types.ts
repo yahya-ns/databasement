@@ -84,6 +84,7 @@ export interface SnapshotFile {
   volume_name: string;
   status: string;
   file_exists: boolean;
+  file_verified_at: string | null;
   error: string;
   created_at: string;
 }
@@ -108,7 +109,15 @@ export interface Snapshot {
   started_at: string;
   created_at: string;
   server_name: string;
+  file_missing: boolean;
   files: SnapshotFile[];
+}
+
+export interface VerifySnapshotFilesResult {
+  snapshots: number;
+  files: number;
+  missing_files: number;
+  newly_missing: number;
 }
 
 export interface DatabaseServer {

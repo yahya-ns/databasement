@@ -61,6 +61,38 @@ func TestLocalFilesystemPutFileCleansPartialFile(t *testing.T) {
 	}
 }
 
+func TestLocalFilesystemExists(t *testing.T) {
+	base := t.TempDir()
+	fs, err := newLocalFilesystem(VolumeConfig{Name: "local", Type: "local", Config: map[string]any{"path": base}})
+	if err != nil {
+		t.Fatalf("newLocalFilesystem: %v", err)
+	}
+	ctx := context.Background()
+	if exists, err := fs.Exists(ctx, "missing.txt"); err != nil || exists {
+		t.Fatalf("missing file: exists=%v err=%v", exists, err)
+	}
+	src := filepath.Join(t.TempDir(), "source.txt")
+	if err := os.WriteFile(src, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.PutFile(ctx, src, "nested/present.txt"); err != nil {
+		t.Fatalf("PutFile: %v", err)
+	}
+	if exists, err := fs.Exists(ctx, "nested/present.txt"); err != nil || !exists {
+		t.Fatalf("present file: exists=%v err=%v", exists, err)
+	}
+	// A directory at the path is not a stored file.
+	if err := os.MkdirAll(filepath.Join(base, "folder"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := fs.Exists(ctx, "folder"); err != nil || exists {
+		t.Fatalf("directory: exists=%v err=%v", exists, err)
+	}
+	if _, err := fs.Exists(ctx, "../escape.txt"); err == nil {
+		t.Fatal("Exists should reject path traversal")
+	}
+}
+
 func TestLocalFilesystemRoundTripAndTestConnection(t *testing.T) {
 	base := t.TempDir()
 	fs, err := newLocalFilesystem(VolumeConfig{Name: "local", Type: "local", Config: map[string]any{"path": base}})
@@ -123,7 +155,10 @@ func (f *flakyFilesystem) OpenReader(context.Context, string) (io.ReadCloser, er
 }
 
 func (f *flakyFilesystem) DeleteFile(context.Context, string) error { return nil }
-func (f *flakyFilesystem) TestConnection(context.Context) error     { return nil }
+func (f *flakyFilesystem) Exists(context.Context, string) (bool, error) {
+	return false, nil
+}
+func (f *flakyFilesystem) TestConnection(context.Context) error { return nil }
 
 func TestPutFileWithRetrySucceedsAfterFailures(t *testing.T) {
 	fs := &flakyFilesystem{}
@@ -233,6 +268,9 @@ func TestPublicWrappersUseFactory(t *testing.T) {
 	}
 	if err := DeleteFile(ctx, vol, "a"); err == nil {
 		t.Fatal("DeleteFile should reject unsupported volume type")
+	}
+	if _, err := FileExists(ctx, vol, "a"); err == nil {
+		t.Fatal("FileExists should reject unsupported volume type")
 	}
 	if err := TestVolume(ctx, vol); err == nil {
 		t.Fatal("TestVolume should reject unsupported volume type")

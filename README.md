@@ -9,6 +9,7 @@ The original Laravel application stays at the repository root; everything for th
 - Database servers: MySQL, MariaDB, PostgreSQL, SQLite, Firebird, Redis/Valkey, MongoDB, Microsoft SQL Server, with optional SSH tunnels.
 - Backups with gzip/zstd compression, multiple storage volumes, cron schedules (in-process scheduler), retention policies (`days`, `gfs`, `forever`) and snapshot locking.
 - Restore from snapshots, job history with logs, live cancellation and download of snapshot archives.
+- Snapshot file verification: periodic scheduler check and manual trigger (`POST /api/v1/snapshots/verify` or `databasement verify-files`) that checks every stored copy on its volume and flags snapshots whose archive is missing.
 - Remote agents: the same binary runs as an agent that claims backup/restore/discover jobs and executes them where the database is reachable.
 - Organizations and roles (`admin`, `member`, `operator`, `viewer`, plus super admins), personal API tokens, session auth.
 - Fully embedded frontend (`web/dist` is compiled into the binary with `go:embed`).
@@ -77,6 +78,8 @@ Runtime application settings live in the SQLite `settings` table and are editabl
 - `GET /api/v1/settings/application` (any authenticated member) returns the read-only environment values, the runtime settings (`adminer_enabled`, default `true`) and whether the caller may modify them.
 - `PUT /api/v1/settings/application` (super admins only) updates the runtime settings.
 
+Snapshot file verification is configured by the `backup.verify_files` (default `true`) and `backup.verify_files_cron` (default `0 5 * * *`) settings, overridden by the `DATABASEMENT_VERIFY_FILES` and `DATABASEMENT_VERIFY_FILES_CRON` environment variables. The scheduler records its last run in `backup.verify_files_last_run`. `POST /api/v1/snapshots/verify` (requires `manage-backup-settings`) runs a manual check for the caller's organization and returns the number of snapshots, files, missing files and newly missing snapshots.
+
 | Variable | Default | Description |
 |---|---|---|
 | `DATABASEMENT_ADDR` | `:2226` | HTTP listen address for the server |
@@ -89,6 +92,8 @@ Runtime application settings live in the SQLite `settings` table and are editabl
 | `DATABASEMENT_DEBUG` | unset | Set to `true` for debug behavior |
 | `DATABASEMENT_URL` | unset | When set, the binary starts in agent mode and needs no database |
 | `DATABASEMENT_AGENT_TOKEN` | unset | Agent token created from the Agents page |
+| `DATABASEMENT_VERIFY_FILES` | `true` | Enable the scheduled snapshot file verification (overrides `backup.verify_files`) |
+| `DATABASEMENT_VERIFY_FILES_CRON` | `0 5 * * *` | Cron expression for scheduled verification (overrides `backup.verify_files_cron`) |
 
 Generating the app key on first start is fine for a single host, but back up `data/app.key` together with the database: stored passwords and volume secrets cannot be decrypted without it. Set `DATABASEMENT_APP_KEY` to manage the key externally.
 
@@ -110,6 +115,7 @@ Running `./bin/databasement` with `DATABASEMENT_URL` set (without the `agent` su
 |---|---|
 | `databasement` / `databasement serve` | Start web server, embedded workers and scheduler |
 | `databasement agent` | Start the remote agent loop |
+| `databasement verify-files` | Verify every stored snapshot copy exists on its volume without starting the server |
 | `databasement version` | Print the version and build commit |
 
 Build with `-ldflags "-X main.commit=<sha>"` to stamp the commit hash reported by the API and agent heartbeat.
@@ -123,12 +129,12 @@ make build       # build frontend + binary
 make clean
 ```
 
-Tests use `httptest` against a temporary SQLite database and a temp data directory, covering auth/CSRF, the full SQLite backup/restore lifecycle, role/ability authorization, user/super-admin guards, the agent protocol, retention/scheduler helpers and the agent client.
+Tests use `httptest` against a temporary SQLite database and a temp data directory, covering auth/CSRF, the full SQLite backup/restore lifecycle, role/ability authorization, user/super-admin guards, the agent protocol, retention/scheduler helpers, snapshot file verification and the agent client.
 
 ## Project layout
 
 ```
-cmd/databasement/     entrypoint: serve, agent, version
+cmd/databasement/     entrypoint: serve, agent, verify-files, version
 internal/
   api/                HTTP API, session/bearer auth, agent protocol, SPA fallback
   agent/              remote agent client loop
