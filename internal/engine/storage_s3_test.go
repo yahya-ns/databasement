@@ -423,7 +423,6 @@ func TestS3AssumeRole(t *testing.T) {
 	var mu sync.Mutex
 	var stsRequests []string
 	var stsAuth string
-	var stsToken string
 	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, _ := io.ReadAll(r.Body)
 		mu.Lock()
