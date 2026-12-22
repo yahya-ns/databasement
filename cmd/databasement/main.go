@@ -154,7 +154,11 @@ func runServer(ctx context.Context, cfg *config.Config, logger *log.Logger) erro
 	if err := cfg.EnsureDataDir(); err != nil {
 		return err
 	}
-	cipher, err := cryptox.LoadOrCreateKey(cfg.AppKey, filepath.Join(cfg.DataDir, "app.key"))
+	key, err := cryptox.LoadOrCreateKeyMaterial(cfg.AppKey, filepath.Join(cfg.DataDir, "app.key"))
+	if err != nil {
+		return err
+	}
+	cipher, err := cryptox.NewCipher(key)
 	if err != nil {
 		return err
 	}
@@ -166,6 +170,10 @@ func runServer(ctx context.Context, cfg *config.Config, logger *log.Logger) erro
 
 	eng := engine.New()
 	eng.WorkRoot = filepath.Join(cfg.DataDir, "tmp")
+	eng.BackupEncryptionKey, err = config.ResolveBackupEncryptionKey(cfg.BackupEncryptionKey, key)
+	if err != nil {
+		return err
+	}
 
 	jobSvc := jobs.New(st, eng, logger, cfg.Workers)
 	jobSvc.Start(ctx)

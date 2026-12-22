@@ -7,7 +7,7 @@ The original Laravel application stays at the repository root; everything for th
 ## Features
 
 - Database servers: MySQL, MariaDB, PostgreSQL, SQLite, Firebird, Redis/Valkey, MongoDB, Microsoft SQL Server, with optional SSH tunnels.
-- Backups with gzip/zstd compression, multiple storage volumes, cron schedules (in-process scheduler), retention policies (`days`, `gfs`, `forever`) and snapshot locking.
+- Backups with gzip/zstd or 7-Zip AES-256 encrypted (`encrypted`) compression, multiple storage volumes, cron schedules (in-process scheduler), retention policies (`days`, `gfs`, `forever`) and snapshot locking.
 - Global backup job retry, backoff and timeout settings with per-attempt logging.
 - Post-backup and post-restore hook scripts: global shell scripts run after successful jobs with context environment variables, bounded 60-second execution and output captured in job logs.
 - Restore from snapshots, job history with logs, live cancellation and download of snapshot archives.
@@ -18,7 +18,7 @@ The original Laravel application stays at the repository root; everything for th
 - Organizations and roles (`admin`, `member`, `operator`, `viewer`, plus super admins), personal API tokens, session auth.
 - Fully embedded frontend (`web/dist` is compiled into the binary with `go:embed`).
 
-Supported storage volumes are local, Amazon S3/S3-compatible (including MinIO, R2, Spaces and B2), SFTP, FTP (including explicit FTPS via `ssl`), and Google Drive (OAuth2 refresh token; `client_secret` and `refresh_token` are encrypted at rest and never returned by the API). MySQL/PostgreSQL/MSSQL/MongoDB/Redis/Firebird dumps require the matching client binaries (`mysqldump`, `pg_dump`, etc.) on the machine running the job.
+Supported storage volumes are local, Amazon S3/S3-compatible (including MinIO, R2, Spaces and B2), SFTP, FTP (including explicit FTPS via `ssl`), and Google Drive (OAuth2 refresh token; `client_secret` and `refresh_token` are encrypted at rest and never returned by the API). MySQL/PostgreSQL/MSSQL/MongoDB/Redis/Firebird dumps require the matching client binaries (`mysqldump`, `pg_dump`, etc.) on the machine running the job. Encrypted backups additionally require a 7-Zip binary (`7z`/`7zz`/`7za`, overridable via `DATABASEMENT_7Z`); the encryption key comes from `DATABASEMENT_BACKUP_ENCRYPTION_KEY` or, when unset, the application key.
 
 ## Requirements
 
@@ -101,6 +101,8 @@ Hook scripts are global and stored in `settings` as `backup.post_backup_script` 
 | `DATABASEMENT_DATA_DIR` | `data` | Directory for the SQLite database, generated app key and job temp files |
 | `DATABASEMENT_DB_PATH` | `<data dir>/databasement.db` | SQLite database file path |
 | `DATABASEMENT_APP_KEY` | generated at `<data dir>/app.key` | 32-byte secret used to encrypt stored credentials, tokens and volume secrets. Accepts 64-char hex, base64, a 32-char string, or any passphrase (hashed with SHA-256). |
+| `DATABASEMENT_BACKUP_ENCRYPTION_KEY` | application key | 7-Zip password for `encrypted` backups and restores. A `base64:` value is decoded and hex-encoded like v1's `BACKUP_ENCRYPTION_KEY`. Changing it makes existing encrypted archives unreadable without the old key. |
+| `DATABASEMENT_7Z` | `7z`, `7zz`, `7za` from PATH | Path override for the 7-Zip binary used by `encrypted` compression |
 | `DATABASEMENT_WORKERS` | `2` | Number of embedded job worker goroutines (1-32) |
 | `DATABASEMENT_UPLOAD_ATTEMPTS` | `3` | Attempts for uploading a backup archive to a volume, retried with exponential backoff |
 | `DATABASEMENT_UPLOAD_RETRY_BACKOFF` | `500ms` | Initial retry delay for volume uploads; doubles after each failed attempt |

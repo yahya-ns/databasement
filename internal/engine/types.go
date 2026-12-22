@@ -104,6 +104,7 @@ type BackupConfig struct {
 	Path                   string   `json:"path"`
 	CompressionType        string   `json:"compression_type"`
 	CompressionLevel       int      `json:"compression_level"`
+	EncryptionKey          string   `json:"encryption_key,omitempty"`
 	ExcludedTables         []string `json:"excluded_tables"`
 	DatabaseSelectionMode  string   `json:"database_selection_mode"`
 	DatabaseNames          []string `json:"database_names"`
@@ -161,6 +162,7 @@ func (v VolumeConfig) StringOrNumber(key string) (string, error) {
 type SnapshotRef struct {
 	Filename        string       `json:"filename"`
 	CompressionType string       `json:"compression_type"`
+	EncryptionKey   string       `json:"encryption_key,omitempty"`
 	DatabaseType    string       `json:"database_type"`
 	DatabaseName    string       `json:"database_name"`
 	DumpFormat      string       `json:"dump_format,omitempty"`

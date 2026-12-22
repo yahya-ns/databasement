@@ -145,21 +145,28 @@ func (t DatabaseType) SupportsRestore() bool {
 type CompressionType string
 
 const (
-	CompressionGzip CompressionType = "gzip"
-	CompressionZstd CompressionType = "zstd"
+	CompressionGzip      CompressionType = "gzip"
+	CompressionZstd      CompressionType = "zstd"
+	CompressionEncrypted CompressionType = "encrypted"
 )
 
 // ValidCompressionType reports whether value is a supported compressor.
 func ValidCompressionType(value string) bool {
-	return value == string(CompressionGzip) || value == string(CompressionZstd)
+	return value == string(CompressionGzip) ||
+		value == string(CompressionZstd) ||
+		value == string(CompressionEncrypted)
 }
 
 // Extension returns the archive extension for the compressor.
 func (c CompressionType) Extension() string {
-	if c == CompressionZstd {
+	switch c {
+	case CompressionZstd:
 		return "zst"
+	case CompressionEncrypted:
+		return "7z"
+	default:
+		return "gz"
 	}
-	return "gz"
 }
 
 // MaxLevel returns the highest accepted compression level.

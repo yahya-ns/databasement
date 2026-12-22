@@ -241,7 +241,7 @@
 
   function onCompressionTypeChange(event: Event) {
     compressionType = (event.currentTarget as HTMLSelectElement).value;
-    if (compressionType === 'gzip' && compressionLevel > 9) {
+    if ((compressionType === 'gzip' || compressionType === 'encrypted') && compressionLevel > 9) {
       compressionLevel = 9;
     }
     if (compressionType === 'zstd' && compressionLevel > 19) {
@@ -863,6 +863,7 @@
                   <select class="select select-bordered w-full" bind:value={compressionType} onchange={onCompressionTypeChange}>
                     <option value="gzip">gzip</option>
                     <option value="zstd">zstd</option>
+                    <option value="encrypted">encrypted (7-Zip AES-256)</option>
                   </select>
                 </label>
                 <label class="form-control">
@@ -870,6 +871,12 @@
                   <input class="input input-bordered w-full" type="number" min="1" max={maxLevel} bind:value={compressionLevel} />
                 </label>
               </div>
+
+              {#if compressionType === 'encrypted'}
+                <p class="text-xs text-base-content/60">
+                  Uses 7-Zip (<code>7z</code>/<code>7zz</code>) on the backup runner. The encryption key comes from <code>DATABASEMENT_BACKUP_ENCRYPTION_KEY</code> or the application key.
+                </p>
+              {/if}
 
               {#if showExcludedTables}
                 <label class="form-control w-full">

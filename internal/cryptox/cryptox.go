@@ -28,6 +28,16 @@ type Cipher struct {
 // keyPath. If neither exists a new random key is generated and written to
 // keyPath with 0600 permissions.
 func LoadOrCreateKey(envValue, keyPath string) (*Cipher, error) {
+	key, err := LoadOrCreateKeyMaterial(envValue, keyPath)
+	if err != nil {
+		return nil, err
+	}
+	return NewCipher(key)
+}
+
+// LoadOrCreateKeyMaterial resolves the raw 32-byte key from the environment or
+// keyPath (generating and persisting one when neither exists).
+func LoadOrCreateKeyMaterial(envValue, keyPath string) ([]byte, error) {
 	var key []byte
 	if envValue != "" {
 		decoded, err := decodeKey(envValue)
@@ -59,7 +69,7 @@ func LoadOrCreateKey(envValue, keyPath string) (*Cipher, error) {
 			return nil, fmt.Errorf("read %s: %w", keyPath, err)
 		}
 	}
-	return NewCipher(key)
+	return key, nil
 }
 
 func decodeKey(value string) ([]byte, error) {

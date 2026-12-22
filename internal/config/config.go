@@ -6,6 +6,8 @@
 package config
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,15 +24,16 @@ const (
 
 // Config is the resolved runtime configuration.
 type Config struct {
-	Addr       string
-	DataDir    string
-	DBPath     string
-	AppKey     string
-	Workers    int
-	Debug      bool
-	AgentMode  bool
-	AgentURL   string
-	AgentToken string
+	Addr                string
+	DataDir             string
+	DBPath              string
+	AppKey              string
+	Workers             int
+	Debug               bool
+	AgentMode           bool
+	AgentURL            string
+	AgentToken          string
+	BackupEncryptionKey string
 }
 
 // Load reads configuration from the environment. When DATABASEMENT_URL is
@@ -52,17 +55,37 @@ func Load() (*Config, error) {
 	}
 
 	cfg := &Config{
-		Addr:       envOr("DATABASEMENT_ADDR", DefaultAddr),
-		DataDir:    absData,
-		DBPath:     envOr("DATABASEMENT_DB_PATH", filepath.Join(absData, "databasement.db")),
-		AppKey:     os.Getenv("DATABASEMENT_APP_KEY"),
-		Workers:    workers,
-		Debug:      os.Getenv("DATABASEMENT_DEBUG") == "true",
-		AgentURL:   strings.TrimRight(os.Getenv("DATABASEMENT_URL"), "/"),
-		AgentToken: os.Getenv("DATABASEMENT_AGENT_TOKEN"),
+		Addr:                envOr("DATABASEMENT_ADDR", DefaultAddr),
+		DataDir:             absData,
+		DBPath:              envOr("DATABASEMENT_DB_PATH", filepath.Join(absData, "databasement.db")),
+		AppKey:              os.Getenv("DATABASEMENT_APP_KEY"),
+		Workers:             workers,
+		Debug:               os.Getenv("DATABASEMENT_DEBUG") == "true",
+		AgentURL:            strings.TrimRight(os.Getenv("DATABASEMENT_URL"), "/"),
+		AgentToken:          os.Getenv("DATABASEMENT_AGENT_TOKEN"),
+		BackupEncryptionKey: os.Getenv("DATABASEMENT_BACKUP_ENCRYPTION_KEY"),
 	}
 	cfg.AgentMode = cfg.AgentURL != ""
 	return cfg, nil
+}
+
+// ResolveBackupEncryptionKey returns the 7-Zip password for encrypted backups.
+// Like v1, a dedicated key overrides the app key; a "base64:" prefix is decoded
+// and hex-encoded to keep the password CLI-safe. With no dedicated key the raw
+// app key is used as hex.
+func ResolveBackupEncryptionKey(envValue string, appKey []byte) (string, error) {
+	value := strings.TrimSpace(envValue)
+	if value == "" {
+		return hex.EncodeToString(appKey), nil
+	}
+	if strings.HasPrefix(value, "base64:") {
+		decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(value, "base64:"))
+		if err != nil || len(decoded) == 0 {
+			return "", fmt.Errorf("DATABASEMENT_BACKUP_ENCRYPTION_KEY is not valid base64")
+		}
+		return hex.EncodeToString(decoded), nil
+	}
+	return value, nil
 }
 
 // EnsureDataDir creates the data directory if it does not exist.

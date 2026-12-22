@@ -29,6 +29,10 @@ type Engine struct {
 	// PostScriptTimeout bounds a post-backup or post-restore hook script.
 	// Defaults to DefaultPostScriptTimeout.
 	PostScriptTimeout time.Duration
+
+	// BackupEncryptionKey is the 7-Zip password injected into work orders for
+	// encrypted backups and restores. It is never logged or returned by the API.
+	BackupEncryptionKey string
 }
 
 // New returns an Engine using the system temp directory.
@@ -190,6 +194,10 @@ func (e *Engine) Backup(ctx context.Context, wo *WorkOrder, log Logger) (*Backup
 	}
 	comp := compressionOrDefault(wo.Backup.CompressionType)
 	level := normalizeLevel(comp, wo.Backup.CompressionLevel)
+	encryptionKey := wo.Backup.EncryptionKey
+	if encryptionKey == "" {
+		encryptionKey = e.BackupEncryptionKey
+	}
 
 	rawExt := prov.dumpExtension(sc)
 	dumpFormat := ""
@@ -204,7 +212,7 @@ func (e *Engine) Backup(ctx context.Context, wo *WorkOrder, log Logger) (*Backup
 
 	archivePath := filepath.Join(workDir, "archive."+comp.Extension())
 	logf(log, "info", "Compressing dump with %s (level %d)", comp, level)
-	if err := compressFile(rawPath, archivePath, comp, level); err != nil {
+	if err := e.compressFile(ctx, rawPath, archivePath, comp, level, encryptionKey); err != nil {
 		return nil, fmt.Errorf("compress failed: %w", err)
 	}
 	_ = os.Remove(rawPath)
@@ -314,6 +322,10 @@ func (e *Engine) Restore(ctx context.Context, wo *WorkOrder, log Logger) error {
 	defer os.RemoveAll(workDir)
 
 	comp := compressionOrDefault(wo.Snapshot.CompressionType)
+	encryptionKey := wo.Snapshot.EncryptionKey
+	if encryptionKey == "" {
+		encryptionKey = e.BackupEncryptionKey
+	}
 	ext := model.DatabaseType(wo.Snapshot.DatabaseType).DumpExtension(wo.Snapshot.DumpFormat)
 	archivePath := filepath.Join(workDir, "snapshot."+ext+"."+comp.Extension())
 	logf(log, "info", "Downloading snapshot %s from volume: %s", wo.Snapshot.Filename, wo.Snapshot.Volume.Name)
@@ -322,7 +334,7 @@ func (e *Engine) Restore(ctx context.Context, wo *WorkOrder, log Logger) error {
 	}
 	dumpPath := filepath.Join(workDir, "restore."+ext)
 	logf(log, "info", "Decompressing snapshot with %s", comp)
-	if err := decompressFile(archivePath, dumpPath, comp); err != nil {
+	if err := e.decompressFile(ctx, archivePath, dumpPath, comp, encryptionKey); err != nil {
 		return fmt.Errorf("decompress failed: %w", err)
 	}
 	_ = os.Remove(archivePath)

@@ -51,6 +51,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	eng := engine.New()
 	eng.WorkRoot = workDir
+	eng.BackupEncryptionKey = "test-encryption-key"
 	svc := jobs.New(st, eng, nil, 1)
 	svc.PollInterval = 10 * time.Millisecond
 	svc.ScheduleInterval = time.Hour

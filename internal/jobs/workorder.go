@@ -169,12 +169,16 @@ func (s *Service) BuildBackupWorkOrder(job *model.Job) (*engine.WorkOrder, error
 	if err != nil {
 		return nil, fmt.Errorf("load volume usage: %w", err)
 	}
+	backupCfg := BackupConfig(backup)
+	if backupCfg.CompressionType == string(model.CompressionEncrypted) {
+		backupCfg.EncryptionKey = s.engine.BackupEncryptionKey
+	}
 	return &engine.WorkOrder{
 		JobID:            job.ID,
 		Kind:             model.JobKindBackup,
 		DatabaseName:     dbName,
 		Server:           ServerConfig(srv),
-		Backup:           BackupConfig(backup),
+		Backup:           backupCfg,
 		Volumes:          volumes,
 		BackupID:         backup.ID,
 		PostBackupScript: settings.PostBackupScript,
@@ -246,6 +250,9 @@ func (s *Service) BuildRestoreWorkOrder(job *model.Job) (*engine.WorkOrder, erro
 		DatabaseName:    snap.DatabaseName,
 		DumpFormat:      dumpFormat,
 		Volume:          VolumeConfig(vol),
+	}
+	if ref.CompressionType == string(model.CompressionEncrypted) {
+		ref.EncryptionKey = s.engine.BackupEncryptionKey
 	}
 	targetCfg := ServerConfig(target)
 	settings, err := s.store.BackupSettings()

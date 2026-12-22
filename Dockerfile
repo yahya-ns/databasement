@@ -47,6 +47,7 @@ RUN apt-get update \
         postgresql-client-18 \
         redis-tools \
         firebird3.0-utils \
+        p7zip-full \
     && rm -rf /var/lib/apt/lists/* \
     && /usr/lib/postgresql/16/bin/pg_dump --version \
     && /usr/lib/postgresql/17/bin/pg_dump --version \
