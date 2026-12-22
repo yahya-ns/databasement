@@ -71,6 +71,11 @@ For frontend development, run `make dev-web` (Vite dev server proxies `/api` to 
 
 Configuration is read from environment variables. Everything else (users, servers, volumes, schedules) is stored in SQLite.
 
+Runtime application settings live in the SQLite `settings` table and are editable from the **Configuration** page:
+
+- `GET /api/v1/settings/application` (any authenticated member) returns the read-only environment values, the runtime settings (`adminer_enabled`, default `true`) and whether the caller may modify them.
+- `PUT /api/v1/settings/application` (super admins only) updates the runtime settings.
+
 | Variable | Default | Description |
 |---|---|---|
 | `DATABASEMENT_ADDR` | `:2226` | HTTP listen address for the server |

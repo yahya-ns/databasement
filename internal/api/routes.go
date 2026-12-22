@@ -79,6 +79,10 @@ func (s *Server) routes() {
 	m.HandleFunc("PUT /api/v1/users/{id}", s.ability(model.AbilityManageUsers, s.handleUpdateUser))
 	m.HandleFunc("DELETE /api/v1/users/{id}", s.ability(model.AbilityManageUsers, s.handleDeleteUser))
 
+	// ---- Settings ----
+	m.HandleFunc("GET /api/v1/settings/application", s.authed(s.handleGetApplicationSettings))
+	m.HandleFunc("PUT /api/v1/settings/application", s.superAdmin(s.handleUpdateApplicationSettings))
+
 	// ---- Agent protocol (agent bearer token) ----
 	m.HandleFunc("POST /api/v1/agent/heartbeat", s.handleAgentHeartbeat)
 	m.HandleFunc("POST /api/v1/agent/jobs/claim", s.handleAgentClaim)

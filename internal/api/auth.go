@@ -129,6 +129,18 @@ func (s *Server) ability(ability string, next func(http.ResponseWriter, *http.Re
 	})
 }
 
+// superAdmin wraps a handler behind authentication and a super-admin check
+// for global settings that no role ability grants.
+func (s *Server) superAdmin(next func(http.ResponseWriter, *http.Request, *principal)) http.HandlerFunc {
+	return s.authed(func(w http.ResponseWriter, r *http.Request, p *principal) {
+		if !p.IsSuperAdmin {
+			forbidden(w)
+			return
+		}
+		next(w, r, p)
+	})
+}
+
 // userView is the safe user shape sent to the SPA.
 type userView struct {
 	ID           int64    `json:"id"`

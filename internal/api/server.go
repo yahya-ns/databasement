@@ -26,6 +26,9 @@ type Deps struct {
 	Commit  string
 	DataDir string
 	Debug   bool
+	Addr    string
+	DBPath  string
+	Workers int
 	Logger  *log.Logger
 }
 

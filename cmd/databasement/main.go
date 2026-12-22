@@ -113,6 +113,9 @@ func runServer(ctx context.Context, cfg *config.Config, logger *log.Logger) erro
 		Commit:  commit,
 		DataDir: cfg.DataDir,
 		Debug:   cfg.Debug,
+		Addr:    cfg.Addr,
+		DBPath:  cfg.DBPath,
+		Workers: cfg.Workers,
 		Logger:  logger,
 	})
 

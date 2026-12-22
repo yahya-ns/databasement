@@ -65,6 +65,10 @@ func newTestEnv(t *testing.T) *testEnv {
 		Cipher:  cipher,
 		Web:     web.FS(),
 		Version: "test-version",
+		DataDir: dir,
+		Addr:    ":2226",
+		DBPath:  filepath.Join(dir, "test.db"),
+		Workers: 1,
 	})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(func() {

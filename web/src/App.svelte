@@ -4,6 +4,7 @@
     Building2,
     CalendarClock,
     Camera,
+    Cog,
     Cpu,
     Database,
     HardDrive,
@@ -22,6 +23,7 @@
   import { app } from './lib/state.svelte';
   import type { AuthState } from './lib/types';
   import Agents from './pages/Agents.svelte';
+  import Configuration from './pages/Configuration.svelte';
   import Dashboard from './pages/Dashboard.svelte';
   import Jobs from './pages/Jobs.svelte';
   import Login from './pages/Login.svelte';
@@ -42,6 +44,7 @@
     { label: 'Schedules', path: '/schedules', icon: CalendarClock },
     { label: 'Agents', path: '/agents', icon: Cpu },
     { label: 'Users', path: '/users', icon: Users },
+    { label: 'Configuration', path: '/configuration', icon: Cog },
     { label: 'Settings', path: '/settings', icon: Settings },
   ];
 
@@ -58,6 +61,7 @@
   const isSchedules = $derived(router.path === '/schedules');
   const isAgents = $derived(router.path === '/agents');
   const isUsers = $derived(router.path === '/users');
+  const isConfiguration = $derived(router.path === '/configuration');
   const isSettings = $derived(router.path === '/settings');
 
   $effect(() => {
@@ -154,6 +158,8 @@
             <Agents />
           {:else if isUsers}
             <UsersPage />
+          {:else if isConfiguration}
+            <Configuration />
           {:else if isSettings}
             <SettingsPage />
           {:else if isDashboard}

@@ -228,3 +228,19 @@ export interface TestResult {
   details?: Record<string, string>;
   duration_ms: number;
 }
+
+export interface EnvironmentVariable {
+  env: string;
+  value: string;
+  description: string;
+}
+
+export interface ApplicationSettings {
+  adminer_enabled: boolean;
+}
+
+export interface ApplicationSettingsResponse {
+  environment: EnvironmentVariable[];
+  settings: ApplicationSettings;
+  can: { manage: boolean };
+}

@@ -364,6 +364,24 @@ func AbilitiesFor(role string, superAdmin bool) []string {
 	return names
 }
 
+// Setting keys stored in the global settings table.
+const (
+	SettingAdminerEnabled = "app.adminer_enabled"
+)
+
+// ApplicationSettings are the runtime application settings editable from the
+// Configuration screen. Environment variables are read-only and reported
+// separately.
+type ApplicationSettings struct {
+	AdminerEnabled bool `json:"adminer_enabled"`
+}
+
+// DefaultApplicationSettings returns the defaults used for settings without a
+// stored row, mirroring the original application's defaults.
+func DefaultApplicationSettings() ApplicationSettings {
+	return ApplicationSettings{AdminerEnabled: true}
+}
+
 // Organization is a tenant workspace.
 type Organization struct {
 	ID        string `json:"id"`
