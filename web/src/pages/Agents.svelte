@@ -232,11 +232,18 @@
                     </span>
                   </td>
                   <td>
-                    {#if agent.version}
-                      <div class="text-xs">{agent.version}</div>
+                    {#if agent.version_label}
+                      <div class="flex items-center gap-1.5">
+                        <span class="text-xs">{agent.version_label}</span>
+                        {#if agent.needs_update && agent.version_status !== 'legacy'}
+                          <span class="badge badge-warning badge-xs">Outdated</span>
+                        {/if}
+                      </div>
                       {#if agent.commit_hash}
                         <div class="font-mono text-[10px] text-base-content/50">{agent.commit_hash.slice(0, 8)}</div>
                       {/if}
+                    {:else if agent.last_heartbeat_at}
+                      <span class="badge badge-warning badge-xs">Outdated</span>
                     {:else}
                       <span class="text-xs text-base-content/40">—</span>
                     {/if}

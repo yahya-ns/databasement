@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"strings"
 	"time"
 
 	"databasement/internal/model"
@@ -191,12 +192,21 @@ func (s *Store) ClaimNextLocalJob() (*model.Job, error) {
 }
 
 // ClaimNextAgentJob claims the oldest pending job targeted at an agent and
-// whose retry backoff has elapsed.
-func (s *Store) ClaimNextAgentJob(agentID string, leaseSeconds int) (*model.Job, error) {
+// whose retry backoff has elapsed. Only the advertised job kinds are eligible.
+func (s *Store) ClaimNextAgentJob(agentID string, leaseSeconds int, kinds []string) (*model.Job, error) {
+	if len(kinds) == 0 {
+		return nil, sql.ErrNoRows
+	}
 	now := time.Now().UTC().Format(model.TimeFormat)
-	return s.claimJob(`j.status = 'pending' AND j.agent_id = ? AND j.kind IN ('backup', 'restore', 'discover')
-		AND (j.next_attempt_at IS NULL OR j.next_attempt_at <= ?)`,
-		[]any{agentID, now}, leaseSeconds, true)
+	placeholders := make([]string, len(kinds))
+	args := []any{agentID}
+	for i, kind := range kinds {
+		placeholders[i] = "?"
+		args = append(args, kind)
+	}
+	args = append(args, now)
+	return s.claimJob(`j.status = 'pending' AND j.agent_id = ? AND j.kind IN (`+strings.Join(placeholders, ",")+`)
+		AND (j.next_attempt_at IS NULL OR j.next_attempt_at <= ?)`, args, leaseSeconds, true)
 }
 
 // HeartbeatAgentJob extends the lease of a running agent job.

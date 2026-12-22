@@ -48,17 +48,19 @@ type ClaimResponse struct {
 
 // AckPayload is sent to acknowledge a successful job.
 type AckPayload struct {
-	Logs         []model.LogEntry     `json:"logs"`
-	DurationMs   int64                `json:"duration_ms"`
-	BackupResult *engine.BackupResult `json:"backup_result,omitempty"`
-	Databases    []string             `json:"databases,omitempty"`
+	Logs         []model.LogEntry           `json:"logs"`
+	DurationMs   int64                      `json:"duration_ms"`
+	BackupResult *engine.BackupResult       `json:"backup_result,omitempty"`
+	Databases    []string                   `json:"databases,omitempty"`
+	Files        []engine.CleanupFileResult `json:"files,omitempty"`
 }
 
 // FailPayload is sent when a job fails.
 type FailPayload struct {
-	ErrorMessage string           `json:"error_message"`
-	Logs         []model.LogEntry `json:"logs"`
-	DurationMs   int64            `json:"duration_ms"`
+	ErrorMessage string                     `json:"error_message"`
+	Logs         []model.LogEntry           `json:"logs"`
+	DurationMs   int64                      `json:"duration_ms"`
+	Files        []engine.CleanupFileResult `json:"files,omitempty"`
 }
 
 // Client talks to the Databasement server on behalf of one agent.
@@ -72,6 +74,9 @@ type Client struct {
 	Engine            *engine.Engine
 	HeartbeatInterval time.Duration
 	PollInterval      time.Duration
+
+	// runJobHook overrides job execution in tests.
+	runJobHook func(ctx context.Context, job *ClaimedJob, logger engine.Logger) (AckPayload, error)
 }
 
 // NewClient creates an agent client with sensible defaults.
@@ -165,13 +170,26 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	}, nil)
 }
 
+// RunnerJobTypes are the job types this agent can run, advertised to the
+// server when claiming so it never hands over a type the agent cannot run.
+func (c *Client) RunnerJobTypes() []string {
+	return []string{model.JobKindBackup, model.JobKindDiscover, model.JobKindRestore, model.JobKindCleanup}
+}
+
 // Claim asks the server for the next pending job.
 func (c *Client) Claim(ctx context.Context) (*ClaimedJob, error) {
 	var resp ClaimResponse
-	if err := c.do(ctx, http.MethodPost, "/api/v1/agent/jobs/claim", map[string]any{}, &resp); err != nil {
+	if err := c.do(ctx, http.MethodPost, "/api/v1/agent/jobs/claim", map[string]any{"job_types": c.RunnerJobTypes()}, &resp); err != nil {
 		return nil, err
 	}
 	return resp.Job, nil
+}
+
+// ReportDiscoveredDatabases reports the database list of a discovery job.
+func (c *Client) ReportDiscoveredDatabases(ctx context.Context, jobID string, databases []string) error {
+	return c.do(ctx, http.MethodPost, "/api/v1/agent/jobs/"+jobID+"/discovered-databases", map[string]any{
+		"databases": databases,
+	}, nil)
 }
 
 // HeartbeatJob extends the lease of a running job.
@@ -349,30 +367,37 @@ func (c *Client) RunJob(parent context.Context, job *ClaimedJob) {
 	logs := &logCollector{}
 	started := time.Now()
 	ack := AckPayload{}
+	var cleanupFiles []engine.CleanupFileResult
 	var runErr error
 	logger := engine.FuncLogger(logs.add)
 
-	switch job.Kind {
-	case model.JobKindBackup:
-		var res *engine.BackupResult
-		res, runErr = c.engine().Backup(ctx, &job.WorkOrder, logger)
-		if runErr == nil {
-			ack.BackupResult = res
-		}
-	case model.JobKindRestore:
-		runErr = c.engine().Restore(ctx, &job.WorkOrder, logger)
-	case model.JobKindDiscover:
-		var names []string
-		names, runErr = c.engine().Discover(ctx, &job.WorkOrder, logger)
-		if runErr == nil {
-			if names == nil {
-				names = []string{}
+	if c.runJobHook != nil {
+		ack, runErr = c.runJobHook(ctx, job, logger)
+	} else {
+		switch job.Kind {
+		case model.JobKindBackup:
+			var res *engine.BackupResult
+			res, runErr = c.engine().Backup(ctx, &job.WorkOrder, logger)
+			if runErr == nil {
+				ack.BackupResult = res
 			}
-			ack.Databases = names
-			logs.add("info", fmt.Sprintf("Discovered %d database(s)", len(names)))
+		case model.JobKindRestore:
+			runErr = c.engine().Restore(ctx, &job.WorkOrder, logger)
+		case model.JobKindDiscover:
+			var names []string
+			names, runErr = c.engine().Discover(ctx, &job.WorkOrder, logger)
+			if runErr == nil {
+				if names == nil {
+					names = []string{}
+				}
+				ack.Databases = names
+				logs.add("info", fmt.Sprintf("Discovered %d database(s)", len(names)))
+			}
+		case model.JobKindCleanup:
+			cleanupFiles, runErr = c.engine().Cleanup(ctx, &job.WorkOrder, logger)
+		default:
+			runErr = fmt.Errorf("unsupported job kind: %s", job.Kind)
 		}
-	default:
-		runErr = fmt.Errorf("unsupported job kind: %s", job.Kind)
 	}
 	duration := time.Since(started).Milliseconds()
 	close(done)
@@ -386,12 +411,28 @@ func (c *Client) RunJob(parent context.Context, job *ClaimedJob) {
 			message = "Job cancelled or lease lost: " + message
 		}
 		logs.add("error", message)
-		payload := FailPayload{ErrorMessage: message, Logs: logs.snapshot(), DurationMs: duration}
+		payload := FailPayload{ErrorMessage: message, Logs: logs.snapshot(), DurationMs: duration, Files: cleanupFiles}
 		if err := c.Fail(reportCtx, job.ID, payload); err != nil {
 			c.Log.Printf("agent: report failure for job %s: %v", job.ID, err)
 		}
 		return
 	}
+	if job.Kind == model.JobKindDiscover {
+		err := c.ReportDiscoveredDatabases(reportCtx, job.ID, ack.Databases)
+		if err != nil {
+			var apiErr *APIError
+			if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+				ack.Logs = logs.snapshot()
+				ack.DurationMs = duration
+				err = c.Ack(reportCtx, job.ID, ack)
+			}
+		}
+		if err != nil {
+			c.Log.Printf("agent: report discovered databases for job %s: %v", job.ID, err)
+		}
+		return
+	}
+	ack.Files = cleanupFiles
 	ack.Logs = logs.snapshot()
 	ack.DurationMs = duration
 	if err := c.Ack(reportCtx, job.ID, ack); err != nil {

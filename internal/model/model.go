@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -245,7 +246,12 @@ const (
 	JobKindBackup   = "backup"
 	JobKindRestore  = "restore"
 	JobKindDiscover = "discover"
+	JobKindCleanup  = "cleanup"
 )
+
+// LegacyAgentJobKinds are the job kinds an agent that predates runner
+// advertising can run. Agents that claim without job_types only receive these.
+var LegacyAgentJobKinds = []string{JobKindBackup, JobKindDiscover}
 
 // AllDatabasesName is the synthetic database name used for whole-instance
 // dumps such as Redis.
@@ -511,6 +517,95 @@ func (a *Agent) Status() string {
 		return "offline"
 	}
 	return "never"
+}
+
+// MinorVersion returns the "major.minor" part of a semver string, or "".
+func MinorVersion(version string) string {
+	v := strings.TrimPrefix(strings.TrimSpace(version), "v")
+	parts := strings.SplitN(v, ".", 3)
+	if len(parts) < 3 || !allDigits(parts[0]) || !allDigits(parts[1]) {
+		return ""
+	}
+	if parts[2] == "" || parts[2][0] < '0' || parts[2][0] > '9' {
+		return ""
+	}
+	return parts[0] + "." + parts[1]
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// VersionStatus compares the agent's reported version to the server's by
+// major and minor only, mirroring v1: current, outdated, newer, legacy, dev,
+// unknown or never.
+func (a *Agent) VersionStatus(serverVersion string) string {
+	if a.LastHeartbeatAt == nil {
+		return "never"
+	}
+	if a.Version == "" {
+		return "legacy"
+	}
+	agentMinor := MinorVersion(a.Version)
+	if agentMinor == "" {
+		return "dev"
+	}
+	serverMinor := MinorVersion(serverVersion)
+	if serverMinor == "" {
+		return "unknown"
+	}
+	agentParts := strings.Split(agentMinor, ".")
+	serverParts := strings.Split(serverMinor, ".")
+	aMajor, _ := strconv.Atoi(agentParts[0])
+	aMinor, _ := strconv.Atoi(agentParts[1])
+	sMajor, _ := strconv.Atoi(serverParts[0])
+	sMinor, _ := strconv.Atoi(serverParts[1])
+	switch {
+	case aMajor < sMajor || (aMajor == sMajor && aMinor < sMinor):
+		return "outdated"
+	case aMajor > sMajor || (aMajor == sMajor && aMinor > sMinor):
+		return "newer"
+	default:
+		return "current"
+	}
+}
+
+// NeedsUpdate reports whether the agent is on an older or unversioned build.
+func (a *Agent) NeedsUpdate(serverVersion string) bool {
+	status := a.VersionStatus(serverVersion)
+	return status == "outdated" || status == "legacy"
+}
+
+// VersionLabel is the short label shown for the agent's version.
+func (a *Agent) VersionLabel(serverVersion string) string {
+	switch a.VersionStatus(serverVersion) {
+	case "never":
+		return ""
+	case "legacy":
+		return "Outdated"
+	case "dev":
+		if a.CommitHash != "" {
+			return shortCommit(a.CommitHash)
+		}
+		return "dev"
+	default:
+		return "v" + strings.TrimPrefix(a.Version, "v")
+	}
+}
+
+func shortCommit(commit string) string {
+	if len(commit) > 7 {
+		return commit[:7]
+	}
+	return commit
 }
 
 // NotificationTrigger controls which job outcomes notify a server's channels.

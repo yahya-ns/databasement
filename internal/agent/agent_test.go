@@ -46,6 +46,8 @@ func TestClientRequestsAndErrorMapping(t *testing.T) {
 	var gotFailID string
 	var gotJobHeartbeatID string
 	var claimCalls int
+	var claimJobTypes []string
+	var claimVersion, claimCommit string
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/agent/heartbeat", func(w http.ResponseWriter, r *http.Request) {
@@ -62,6 +64,13 @@ func TestClientRequestsAndErrorMapping(t *testing.T) {
 		mu.Lock()
 		claimCalls++
 		call := claimCalls
+		var body struct {
+			JobTypes []string `json:"job_types"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		claimJobTypes = body.JobTypes
+		claimVersion = r.Header.Get("X-Databasement-Version")
+		claimCommit = r.Header.Get("X-Databasement-Commit")
 		mu.Unlock()
 		if call == 1 {
 			writeTestJSON(t, w, http.StatusOK, map[string]any{
@@ -143,6 +152,14 @@ func TestClientRequestsAndErrorMapping(t *testing.T) {
 	if job.WorkOrder.Server.ID != "srv-1" || job.WorkOrder.Backup.DatabaseNames[0] != "/data/app.db" {
 		t.Fatalf("unexpected work order: %+v", job.WorkOrder)
 	}
+	mu.Lock()
+	if len(claimJobTypes) != 4 || claimJobTypes[0] != model.JobKindBackup || claimJobTypes[3] != model.JobKindCleanup {
+		t.Fatalf("claim job_types = %v, want all four runner types", claimJobTypes)
+	}
+	if claimVersion != "1.2.3" || claimCommit != "deadbeef" {
+		t.Fatalf("claim headers = %q / %q", claimVersion, claimCommit)
+	}
+	mu.Unlock()
 
 	// Second claim returns nil when the queue is empty.
 	job, err = client.Claim(ctx)
@@ -265,7 +282,20 @@ func TestRunJobReportsSuccessAndFailure(t *testing.T) {
 	var mu sync.Mutex
 	acks := map[string]AckPayload{}
 	fails := map[string]FailPayload{}
+	discovered := map[string][]string{}
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/agent/jobs/{id}/discovered-databases", func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Databases []string `json:"databases"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode discovered databases: %v", err)
+		}
+		mu.Lock()
+		discovered[r.PathValue("id")] = payload.Databases
+		mu.Unlock()
+		writeTestJSON(t, w, http.StatusOK, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("POST /api/v1/agent/jobs/{id}/ack", func(w http.ResponseWriter, r *http.Request) {
 		var payload AckPayload
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -308,19 +338,14 @@ func TestRunJobReportsSuccessAndFailure(t *testing.T) {
 		},
 	})
 	mu.Lock()
-	ack, ok := acks["discover-1"]
+	databases, ok := discovered["discover-1"]
+	_, acked := acks["discover-1"]
 	mu.Unlock()
-	if !ok {
-		t.Fatal("discover job was not acknowledged")
+	if !ok || acked {
+		t.Fatalf("discover job must be reported via discovered-databases: ok=%v acked=%v", ok, acked)
 	}
-	if strings.Join(ack.Databases, ",") != "/data/a.db,/data/b.db" {
-		t.Fatalf("acked databases = %v", ack.Databases)
-	}
-	if len(ack.Logs) == 0 {
-		t.Fatal("expected logs on discover ack")
-	}
-	if ack.BackupResult != nil {
-		t.Fatalf("discover ack should not carry backup result: %+v", ack.BackupResult)
+	if strings.Join(databases, ",") != "/data/a.db,/data/b.db" {
+		t.Fatalf("discovered databases = %v", databases)
 	}
 
 	// Backup success using a real SQLite file and local volume.
@@ -393,20 +418,81 @@ func TestRunJobReportsSuccessAndFailure(t *testing.T) {
 		t.Fatalf("expected progress logs in backup ack: %+v", backupAck.Logs)
 	}
 
+	// Cleanup success removes the file from its volume and reports per copy.
+	if err := os.WriteFile(filepath.Join(volDir, "old-archive.db.gz"), []byte("old"), 0o600); err != nil {
+		t.Fatalf("write cleanup file: %v", err)
+	}
+	client.RunJob(ctx, &ClaimedJob{
+		ID:           "cleanup-1",
+		Kind:         model.JobKindCleanup,
+		LeaseSeconds: 90,
+		WorkOrder: engine.WorkOrder{
+			JobID: "cleanup-1",
+			Kind:  model.JobKindCleanup,
+			Cleanup: &engine.CleanupOrder{
+				Filename: "old-archive.db.gz",
+				Files: []engine.CleanupFile{{
+					ID:     "file-1",
+					Volume: engine.VolumeConfig{ID: "v1", Name: "Local", Type: "local", Config: map[string]any{"path": volDir}},
+				}},
+			},
+		},
+	})
+	mu.Lock()
+	cleanupAck, ok := acks["cleanup-1"]
+	mu.Unlock()
+	if !ok || len(cleanupAck.Files) != 1 || cleanupAck.Files[0].ID != "file-1" || cleanupAck.Files[0].Error != "" {
+		t.Fatalf("cleanup ack = %+v (ok=%v)", cleanupAck.Files, ok)
+	}
+	if _, err := os.Stat(filepath.Join(volDir, "old-archive.db.gz")); !os.IsNotExist(err) {
+		t.Fatalf("cleanup did not remove the file: %v", err)
+	}
+
+	// Cleanup partial failure reports the failed copy alongside the error.
+	client.RunJob(ctx, &ClaimedJob{
+		ID:           "cleanup-fail",
+		Kind:         model.JobKindCleanup,
+		LeaseSeconds: 90,
+		WorkOrder: engine.WorkOrder{
+			JobID: "cleanup-fail",
+			Kind:  model.JobKindCleanup,
+			Cleanup: &engine.CleanupOrder{
+				Filename: "missing.db.gz",
+				Files: []engine.CleanupFile{{
+					ID:     "file-bad",
+					Volume: engine.VolumeConfig{ID: "v2", Name: "Azure", Type: "azure", Config: map[string]any{}},
+				}},
+			},
+		},
+	})
+	mu.Lock()
+	cleanupFail, ok := fails["cleanup-fail"]
+	_, cleanupAcked := acks["cleanup-fail"]
+	mu.Unlock()
+	if !ok || cleanupAcked {
+		t.Fatalf("cleanup failure not reported: ok=%v acked=%v", ok, cleanupAcked)
+	}
+	if len(cleanupFail.Files) != 1 || cleanupFail.Files[0].ID != "file-bad" || cleanupFail.Files[0].Error == "" {
+		t.Fatalf("cleanup fail files = %+v", cleanupFail.Files)
+	}
+	if !strings.Contains(cleanupFail.ErrorMessage, "could not delete") {
+		t.Fatalf("cleanup fail message = %q", cleanupFail.ErrorMessage)
+	}
+
 	// Unknown job kind is reported to the fail endpoint.
 	client.RunJob(ctx, &ClaimedJob{ID: "bogus-1", Kind: "bogus", LeaseSeconds: 90})
 	mu.Lock()
-	fail, ok := fails["bogus-1"]
-	_, acked := acks["bogus-1"]
+	bogusFail, ok := fails["bogus-1"]
+	_, bogusAcked := acks["bogus-1"]
 	mu.Unlock()
-	if !ok || acked {
-		t.Fatalf("bogus job should fail only: fail=%v acked=%v", ok, acked)
+	if !ok || bogusAcked {
+		t.Fatalf("bogus job should fail only: fail=%v acked=%v", ok, bogusAcked)
 	}
-	if !strings.Contains(fail.ErrorMessage, "unsupported job kind: bogus") {
-		t.Fatalf("unexpected fail message: %q", fail.ErrorMessage)
+	if !strings.Contains(bogusFail.ErrorMessage, "unsupported job kind: bogus") {
+		t.Fatalf("unexpected fail message: %q", bogusFail.ErrorMessage)
 	}
-	if len(fail.Logs) == 0 || fail.Logs[len(fail.Logs)-1].Level != "error" {
-		t.Fatalf("expected an error log entry: %+v", fail.Logs)
+	if len(bogusFail.Logs) == 0 || bogusFail.Logs[len(bogusFail.Logs)-1].Level != "error" {
+		t.Fatalf("expected an error log entry: %+v", bogusFail.Logs)
 	}
 
 	// A backup with no volume fails during the engine step.
@@ -441,6 +527,105 @@ func TestRunJobReportsSuccessAndFailure(t *testing.T) {
 	mu.Unlock()
 	if !ok || !strings.Contains(restoreFail.ErrorMessage, "no snapshot") {
 		t.Fatalf("expected restore failure, got %+v (ok=%v)", restoreFail, ok)
+	}
+}
+
+func TestRunJobDiscoveryFallsBackToAckOnOlderServer(t *testing.T) {
+	var got AckPayload
+	var mu sync.Mutex
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/agent/jobs/{id}/ack", func(w http.ResponseWriter, r *http.Request) {
+		var payload AckPayload
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode ack: %v", err)
+		}
+		mu.Lock()
+		got = payload
+		mu.Unlock()
+		writeTestJSON(t, w, http.StatusOK, map[string]bool{"ok": true})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	client := NewClient(srv.URL, "tok", "1", "c", discardLogger())
+	client.HTTP = srv.Client()
+	client.HeartbeatInterval = time.Hour
+	client.RunJob(context.Background(), &ClaimedJob{
+		ID:           "discover-legacy",
+		Kind:         model.JobKindDiscover,
+		LeaseSeconds: 90,
+		WorkOrder: engine.WorkOrder{
+			JobID:  "discover-legacy",
+			Kind:   model.JobKindDiscover,
+			Server: engine.ServerConfig{ID: "s1", Name: "SQLite", Type: "sqlite"},
+			Backup: engine.BackupConfig{DatabaseNames: []string{"/data/old.db"}},
+		},
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(got.Databases, ",") != "/data/old.db" {
+		t.Fatalf("fallback ack databases = %v", got.Databases)
+	}
+}
+
+func TestRunJobStopsAndReportsWhenServerCancels(t *testing.T) {
+	var mu sync.Mutex
+	var failPayload FailPayload
+	failed := make(chan struct{})
+	var once sync.Once
+	var heartbeatCalls int
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/agent/jobs/{id}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		heartbeatCalls++
+		mu.Unlock()
+		writeTestJSON(t, w, http.StatusConflict, map[string]string{"message": "Job is no longer active."})
+	})
+	mux.HandleFunc("POST /api/v1/agent/jobs/{id}/fail", func(w http.ResponseWriter, r *http.Request) {
+		var payload FailPayload
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode fail: %v", err)
+		}
+		mu.Lock()
+		failPayload = payload
+		mu.Unlock()
+		writeTestJSON(t, w, http.StatusOK, map[string]bool{"ok": true})
+		once.Do(func() { close(failed) })
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	client := NewClient(srv.URL, "tok", "1", "c", discardLogger())
+	client.HTTP = srv.Client()
+	client.HeartbeatInterval = time.Hour
+	client.runJobHook = func(ctx context.Context, _ *ClaimedJob, _ engine.Logger) (AckPayload, error) {
+		<-ctx.Done()
+		return AckPayload{}, ctx.Err()
+	}
+
+	done := make(chan struct{})
+	go func() {
+		client.RunJob(context.Background(), &ClaimedJob{ID: "cancel-1", Kind: model.JobKindBackup, LeaseSeconds: 1})
+		close(done)
+	}()
+	select {
+	case <-failed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent did not stop and report a cancelled job after a 409 heartbeat")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunJob did not return after cancellation")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if heartbeatCalls == 0 {
+		t.Fatal("expected at least one job heartbeat")
+	}
+	if !strings.Contains(failPayload.ErrorMessage, "cancelled") {
+		t.Fatalf("fail message = %q, want cancellation notice", failPayload.ErrorMessage)
 	}
 }
 

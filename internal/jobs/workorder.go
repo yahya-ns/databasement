@@ -277,6 +277,41 @@ func (s *Service) BuildRestoreWorkOrder(job *model.Job) (*engine.WorkOrder, erro
 	}, nil
 }
 
+// CleanupPayloadFile is one snapshot copy a cleanup job removes.
+type CleanupPayloadFile struct {
+	ID       string `json:"id"`
+	VolumeID string `json:"volume_id"`
+}
+
+// CleanupJobPayload is stored in backup_jobs.payload for cleanup jobs.
+type CleanupJobPayload struct {
+	Filename   string               `json:"filename"`
+	ServerName string               `json:"server_name"`
+	Files      []CleanupPayloadFile `json:"files"`
+}
+
+// BuildCleanupWorkOrder builds the engine work order for a cleanup job.
+func (s *Service) BuildCleanupWorkOrder(job *model.Job) (*engine.WorkOrder, error) {
+	var payload CleanupJobPayload
+	if job.Payload != "" {
+		if err := json.Unmarshal([]byte(job.Payload), &payload); err != nil {
+			return nil, fmt.Errorf("decode cleanup payload: %w", err)
+		}
+	}
+	if payload.Filename == "" {
+		return nil, fmt.Errorf("cleanup job has no filename")
+	}
+	order := &engine.CleanupOrder{Filename: payload.Filename, ServerName: payload.ServerName, Files: []engine.CleanupFile{}}
+	for _, file := range payload.Files {
+		vol, err := s.store.FindVolume(file.VolumeID)
+		if err != nil {
+			return nil, fmt.Errorf("load volume for cleanup: %w", err)
+		}
+		order.Files = append(order.Files, engine.CleanupFile{ID: file.ID, Volume: VolumeConfig(vol)})
+	}
+	return &engine.WorkOrder{JobID: job.ID, Kind: model.JobKindCleanup, Cleanup: order}, nil
+}
+
 // BuildDiscoverWorkOrder builds the engine work order for a discovery job.
 func (s *Service) BuildDiscoverWorkOrder(job *model.Job) (*engine.WorkOrder, error) {
 	if job.DatabaseServerID == nil || *job.DatabaseServerID == "" {

@@ -8,15 +8,26 @@ import (
 	"databasement/internal/model"
 )
 
-// agentView augments the stored agent with its derived online status.
+// agentView augments the stored agent with its derived status and version
+// compatibility against the server version.
 type agentView struct {
 	*model.Agent
-	Status string `json:"status"`
-	Online bool   `json:"online"`
+	Status        string `json:"status"`
+	Online        bool   `json:"online"`
+	VersionStatus string `json:"version_status"`
+	VersionLabel  string `json:"version_label"`
+	NeedsUpdate   bool   `json:"needs_update"`
 }
 
-func newAgentView(a *model.Agent) agentView {
-	return agentView{Agent: a, Status: a.Status(), Online: a.Online()}
+func newAgentView(a *model.Agent, serverVersion string) agentView {
+	return agentView{
+		Agent:         a,
+		Status:        a.Status(),
+		Online:        a.Online(),
+		VersionStatus: a.VersionStatus(serverVersion),
+		VersionLabel:  a.VersionLabel(serverVersion),
+		NeedsUpdate:   a.NeedsUpdate(serverVersion),
+	}
 }
 
 func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request, p *principal) {
@@ -27,7 +38,7 @@ func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request, p *pri
 	}
 	views := make([]agentView, 0, len(agents))
 	for i := range agents {
-		views = append(views, newAgentView(&agents[i]))
+		views = append(views, newAgentView(&agents[i], s.deps.Version))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": views})
 }
@@ -60,7 +71,7 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request, p *pr
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"agent": newAgentView(agent),
+		"agent": newAgentView(agent, s.deps.Version),
 		"token": raw,
 	})
 }
@@ -97,7 +108,7 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request, p *pr
 		s.writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agent": newAgentView(updated)})
+	writeJSON(w, http.StatusOK, map[string]any{"agent": newAgentView(updated, s.deps.Version)})
 }
 
 func (s *Server) handleDeleteAgent(w http.ResponseWriter, r *http.Request, p *principal) {

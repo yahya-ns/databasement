@@ -2,12 +2,36 @@ package api
 
 import (
 	"net/http"
+	"regexp"
 	"strings"
 
 	"databasement/internal/cryptox"
 	"databasement/internal/jobs"
 	"databasement/internal/model"
 )
+
+var agentCommitPattern = regexp.MustCompile(`^[0-9a-fA-F]{7,40}$`)
+
+// normalizeAgentVersion records valid semver-like versions without a leading
+// v (capped at 32 chars) and marks anything else as a dev build, mirroring v1.
+func normalizeAgentVersion(raw string) string {
+	version := strings.TrimSpace(raw)
+	if version == "" {
+		return ""
+	}
+	if len(version) > 32 || model.MinorVersion(version) == "" {
+		return "dev"
+	}
+	return strings.TrimLeft(version, "v")
+}
+
+func normalizeAgentCommit(raw string) string {
+	commit := strings.TrimSpace(raw)
+	if !agentCommitPattern.MatchString(commit) {
+		return ""
+	}
+	return strings.ToLower(commit)
+}
 
 // agentFromRequest resolves the calling agent from its bearer token.
 func (s *Server) agentFromRequest(r *http.Request) (*model.Agent, bool) {
@@ -36,13 +60,13 @@ func (s *Server) handleAgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, "Invalid request body.")
 		return
 	}
-	version := strings.TrimSpace(in.Version)
+	version := normalizeAgentVersion(in.Version)
 	if version == "" {
-		version = strings.TrimSpace(r.Header.Get("X-Databasement-Version"))
+		version = normalizeAgentVersion(r.Header.Get("X-Databasement-Version"))
 	}
-	commit := strings.TrimSpace(in.CommitHash)
+	commit := normalizeAgentCommit(in.CommitHash)
 	if commit == "" {
-		commit = strings.TrimSpace(r.Header.Get("X-Databasement-Commit"))
+		commit = normalizeAgentCommit(r.Header.Get("X-Databasement-Commit"))
 	}
 	if err := s.deps.Store.HeartbeatAgent(agent.ID, version, commit); err != nil {
 		s.writeErr(w, err)
@@ -57,7 +81,14 @@ func (s *Server) handleAgentClaim(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w)
 		return
 	}
-	claim, err := s.deps.Jobs.ClaimAgentJob(agent)
+	var in struct {
+		JobTypes []string `json:"job_types"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeValidation(w, "Invalid request body.")
+		return
+	}
+	claim, err := s.deps.Jobs.ClaimAgentJob(agent, in.JobTypes)
 	if err != nil {
 		s.writeErr(w, err)
 		return
@@ -102,16 +133,36 @@ func (s *Server) handleAgentJobFail(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w)
 		return
 	}
+	var in jobs.AgentFail
+	if err := decodeJSON(r, &in); err != nil {
+		writeValidation(w, "Invalid request body.")
+		return
+	}
+	if err := s.deps.Jobs.FailAgentJob(agent, r.PathValue("id"), in); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleAgentDiscoveredDatabases(w http.ResponseWriter, r *http.Request) {
+	agent, ok := s.agentFromRequest(r)
+	if !ok {
+		unauthorized(w)
+		return
+	}
 	var in struct {
-		ErrorMessage string           `json:"error_message"`
-		Logs         []model.LogEntry `json:"logs"`
-		DurationMs   int64            `json:"duration_ms"`
+		Databases []string `json:"databases"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeValidation(w, "Invalid request body.")
 		return
 	}
-	if err := s.deps.Jobs.FailAgentJob(agent, r.PathValue("id"), in.ErrorMessage, in.Logs, in.DurationMs); err != nil {
+	if in.Databases == nil {
+		writeValidation(w, "The databases field is required.")
+		return
+	}
+	if err := s.deps.Jobs.ReportAgentDiscoveredDatabases(agent, r.PathValue("id"), in.Databases); err != nil {
 		s.writeErr(w, err)
 		return
 	}

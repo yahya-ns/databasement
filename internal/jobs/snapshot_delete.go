@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -141,6 +142,17 @@ func (s *Service) deleteSnapshotNow(ctx context.Context, snap *model.Snapshot, k
 	}
 	kept := 0
 	var failures []string
+	var agentFiles []CleanupPayloadFile
+	hasAgent := false
+	agentID := ""
+	serverName := ""
+	if snap.DatabaseServerID != nil && *snap.DatabaseServerID != "" {
+		if srv, err := s.store.FindServer(*snap.DatabaseServerID); err == nil && srv.AgentID != nil {
+			hasAgent = true
+			agentID = *srv.AgentID
+			serverName = srv.Name
+		}
+	}
 	for _, f := range snap.Files {
 		if f.Status != "completed" {
 			continue
@@ -160,6 +172,11 @@ func (s *Service) deleteSnapshotNow(ctx context.Context, snap *model.Snapshot, k
 			continue
 		}
 		if err := engine.DeleteFile(ctx, VolumeConfig(vol), snap.Filename); err != nil {
+			if hasAgent && vol.Type != string(model.VolumeLocal) {
+				// The agent may be the only one on this volume's network.
+				agentFiles = append(agentFiles, CleanupPayloadFile{ID: f.ID, VolumeID: vol.ID})
+				continue
+			}
 			if setErr := s.store.SetSnapshotFileError(f.ID, err.Error()); setErr != nil {
 				return false, setErr
 			}
@@ -170,6 +187,31 @@ func (s *Service) deleteSnapshotNow(ctx context.Context, snap *model.Snapshot, k
 		if err := s.store.DeleteSnapshotFileRow(f.ID); err != nil {
 			return false, err
 		}
+	}
+	if len(agentFiles) > 0 {
+		if err := s.store.SetSnapshotsDeleting([]string{snap.ID}, true); err != nil {
+			return false, err
+		}
+		payload, _ := json.Marshal(CleanupJobPayload{
+			Filename:   snap.Filename,
+			ServerName: serverName,
+			Files:      agentFiles,
+		})
+		job := &model.Job{
+			OrganizationID:   snap.OrganizationID,
+			DatabaseServerID: snap.DatabaseServerID,
+			Kind:             model.JobKindCleanup,
+			TriggerSource:    "manual",
+			DatabaseName:     snap.DatabaseName,
+			AgentID:          &agentID,
+			SnapshotID:       snap.ID,
+			Payload:          string(payload),
+		}
+		if err := s.store.CreateJob(job); err != nil {
+			_ = s.store.SetSnapshotsDeleting([]string{snap.ID}, false)
+			return false, err
+		}
+		return false, nil
 	}
 	if kept > 0 {
 		if err := s.store.SetSnapshotsDeleting([]string{snap.ID}, false); err != nil {

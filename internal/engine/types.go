@@ -170,6 +170,25 @@ type SnapshotRef struct {
 	Volume          VolumeConfig `json:"volume"`
 }
 
+// CleanupFile is one stored copy to remove in a cleanup work order.
+type CleanupFile struct {
+	ID     string       `json:"id"`
+	Volume VolumeConfig `json:"volume"`
+}
+
+// CleanupOrder lists the copies of one archive to delete.
+type CleanupOrder struct {
+	Filename   string        `json:"filename"`
+	ServerName string        `json:"server_name"`
+	Files      []CleanupFile `json:"files"`
+}
+
+// CleanupFileResult reports the outcome for one copy.
+type CleanupFileResult struct {
+	ID    string `json:"id"`
+	Error string `json:"error,omitempty"`
+}
+
 // WorkOrder is the self-contained description of a job. Local workers build it
 // from the database; the agent API sends it to agents at claim time.
 type WorkOrder struct {
@@ -186,6 +205,7 @@ type WorkOrder struct {
 	RestoreOptions     model.RestoreOptions `json:"restore_options,omitempty"`
 	PostBackupScript   string               `json:"post_backup_script,omitempty"`
 	PostRestoreScript  string               `json:"post_restore_script,omitempty"`
+	Cleanup            *CleanupOrder        `json:"cleanup,omitempty"`
 }
 
 // VolumeTransfer records the upload result for one volume.

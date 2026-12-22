@@ -324,7 +324,7 @@ func TestRequeueExpiredAgentJobsHonorsTriesAndBackoff(t *testing.T) {
 	if err := st.CreateJob(job); err != nil {
 		t.Fatalf("create job: %v", err)
 	}
-	claimed, err := st.ClaimNextAgentJob(agentID, 60)
+	claimed, err := st.ClaimNextAgentJob(agentID, 60, []string{model.JobKindBackup})
 	if err != nil {
 		t.Fatalf("claim agent job: %v", err)
 	}
@@ -344,7 +344,7 @@ func TestRequeueExpiredAgentJobsHonorsTriesAndBackoff(t *testing.T) {
 		t.Fatalf("requeue expired: n=%d err=%v", n, err)
 	}
 	// Backoff keeps the retried job unclaimable until next_attempt_at passes.
-	if _, err := st.ClaimNextAgentJob(agentID, 60); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := st.ClaimNextAgentJob(agentID, 60, []string{model.JobKindBackup}); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("expired agent job should wait for backoff, got %v", err)
 	}
 	pending, err := st.FindJob(job.ID)
@@ -359,7 +359,7 @@ func TestRequeueExpiredAgentJobsHonorsTriesAndBackoff(t *testing.T) {
 	if _, err := st.DB().Exec(`UPDATE backup_jobs SET next_attempt_at = ? WHERE id = ?`, past, job.ID); err != nil {
 		t.Fatalf("rewind next_attempt_at: %v", err)
 	}
-	reclaimed, err := st.ClaimNextAgentJob(agentID, 60)
+	reclaimed, err := st.ClaimNextAgentJob(agentID, 60, []string{model.JobKindBackup})
 	if err != nil {
 		t.Fatalf("reclaim agent job: %v", err)
 	}

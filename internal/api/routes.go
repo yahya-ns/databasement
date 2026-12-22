@@ -126,6 +126,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/agent/jobs/{id}/heartbeat", s.handleAgentJobHeartbeat)
 	m.HandleFunc("POST /api/v1/agent/jobs/{id}/ack", s.handleAgentJobAck)
 	m.HandleFunc("POST /api/v1/agent/jobs/{id}/fail", s.handleAgentJobFail)
+	m.HandleFunc("POST /api/v1/agent/jobs/{id}/discovered-databases", s.handleAgentDiscoveredDatabases)
 
 	// ---- Embedded SPA ----
 	m.HandleFunc("/", s.handleStatic)

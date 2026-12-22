@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -25,17 +26,54 @@ type AgentClaim struct {
 
 // AgentAck is reported by an agent when a job finishes successfully.
 type AgentAck struct {
-	Logs         []model.LogEntry     `json:"logs"`
-	DurationMs   int64                `json:"duration_ms"`
-	BackupResult *engine.BackupResult `json:"backup_result,omitempty"`
-	Databases    []string             `json:"databases,omitempty"`
+	Logs         []model.LogEntry           `json:"logs"`
+	DurationMs   int64                      `json:"duration_ms"`
+	BackupResult *engine.BackupResult       `json:"backup_result,omitempty"`
+	Databases    []string                   `json:"databases,omitempty"`
+	Files        []engine.CleanupFileResult `json:"files,omitempty"`
+}
+
+// AgentFail is reported by an agent when a job fails, with any partial result.
+type AgentFail struct {
+	ErrorMessage string                     `json:"error_message"`
+	Logs         []model.LogEntry           `json:"logs"`
+	DurationMs   int64                      `json:"duration_ms"`
+	Files        []engine.CleanupFileResult `json:"files,omitempty"`
+}
+
+// advertisedAgentJobKinds picks the supported job kinds an agent advertises
+// at claim. A nil list means an older agent that predates runner advertising,
+// which only receives backup and discovery jobs.
+func advertisedAgentJobKinds(jobTypes []string) []string {
+	if jobTypes == nil {
+		return append([]string(nil), model.LegacyAgentJobKinds...)
+	}
+	supported := map[string]bool{
+		model.JobKindBackup:   true,
+		model.JobKindDiscover: true,
+		model.JobKindRestore:  true,
+		model.JobKindCleanup:  true,
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, kind := range jobTypes {
+		if supported[kind] && !seen[kind] {
+			seen[kind] = true
+			out = append(out, kind)
+		}
+	}
+	return out
 }
 
 // ClaimAgentJob leases the next pending job for an agent and builds its work
 // order. Jobs whose work order cannot be built are marked failed immediately.
-func (s *Service) ClaimAgentJob(agent *model.Agent) (*AgentClaim, error) {
+func (s *Service) ClaimAgentJob(agent *model.Agent, jobTypes []string) (*AgentClaim, error) {
+	kinds := advertisedAgentJobKinds(jobTypes)
+	if len(kinds) == 0 {
+		return nil, nil
+	}
 	for i := 0; i < 5; i++ {
-		job, err := s.store.ClaimNextAgentJob(agent.ID, AgentLeaseSeconds)
+		job, err := s.store.ClaimNextAgentJob(agent.ID, AgentLeaseSeconds, kinds)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, nil
@@ -50,6 +88,8 @@ func (s *Service) ClaimAgentJob(agent *model.Agent) (*AgentClaim, error) {
 			wo, err = s.BuildRestoreWorkOrder(job)
 		case model.JobKindDiscover:
 			wo, err = s.BuildDiscoverWorkOrder(job)
+		case model.JobKindCleanup:
+			wo, err = s.BuildCleanupWorkOrder(job)
 		default:
 			err = fmt.Errorf("unsupported agent job kind: %s", job.Kind)
 		}
@@ -145,9 +185,81 @@ func (s *Service) AckAgentJob(agent *model.Agent, jobID string, in AgentAck) err
 		return nil
 	case model.JobKindDiscover:
 		return s.ackAgentDiscover(job, logs, in)
+	case model.JobKindCleanup:
+		if err := s.applyCleanupOutcomes(job, in.Files, "The agent did not report on this file."); err != nil {
+			return err
+		}
+		return s.store.MarkJobCompleted(job.ID, logs, in.DurationMs)
 	default:
 		return validationf("unsupported agent job kind: %s", job.Kind)
 	}
+}
+
+// ReportAgentDiscoveredDatabases records discovery results reported through
+// the dedicated endpoint kept for protocol compatibility.
+func (s *Service) ReportAgentDiscoveredDatabases(agent *model.Agent, jobID string, databases []string) error {
+	job, err := s.verifyAgentJob(agent, jobID)
+	if err != nil {
+		return err
+	}
+	if job.Kind != model.JobKindDiscover {
+		return validationf("This endpoint is only for discovery jobs.")
+	}
+	return s.AckAgentJob(agent, jobID, AgentAck{Databases: databases})
+}
+
+// applyCleanupOutcomes records the per-copy results reported by the agent,
+// removes the copies whose file is gone, and deletes the snapshot once none
+// is left. Copies the agent did not report keep the snapshot with an error.
+func (s *Service) applyCleanupOutcomes(job *model.Job, reported []engine.CleanupFileResult, unreportedError string) error {
+	if job.SnapshotID == "" {
+		return nil
+	}
+	snap, err := s.store.FindSnapshot(job.SnapshotID)
+	if err != nil {
+		if store.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	var payload CleanupJobPayload
+	if job.Payload != "" {
+		_ = json.Unmarshal([]byte(job.Payload), &payload)
+	}
+	outcomes := make(map[string]string, len(payload.Files))
+	for _, file := range payload.Files {
+		outcomes[file.ID] = unreportedError
+	}
+	for _, result := range reported {
+		if _, ok := outcomes[result.ID]; ok {
+			outcomes[result.ID] = result.Error
+		}
+	}
+	for fileID, message := range outcomes {
+		if message == "" {
+			if err := s.store.DeleteSnapshotFileRow(fileID); err != nil {
+				return err
+			}
+		} else if err := s.store.SetSnapshotFileError(fileID, message); err != nil {
+			return err
+		}
+	}
+	snap, err = s.store.FindSnapshot(job.SnapshotID)
+	if err != nil {
+		if store.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	for _, file := range snap.Files {
+		if file.Status == "completed" {
+			return s.store.SetSnapshotsDeleting([]string{snap.ID}, false)
+		}
+	}
+	if err := s.store.DeleteSnapshotRow(snap.OrganizationID, snap.ID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return nil
 }
 
 func (s *Service) ackAgentDiscover(job *model.Job, logs []model.LogEntry, in AgentAck) error {
@@ -215,7 +327,7 @@ func (s *Service) ackAgentDiscover(job *model.Job, logs []model.LogEntry, in Age
 }
 
 // FailAgentJob records a failed agent job.
-func (s *Service) FailAgentJob(agent *model.Agent, jobID, message string, logs []model.LogEntry, durationMs int64) error {
+func (s *Service) FailAgentJob(agent *model.Agent, jobID string, in AgentFail) error {
 	job, err := s.verifyAgentJob(agent, jobID)
 	if err != nil {
 		return err
@@ -223,6 +335,8 @@ func (s *Service) FailAgentJob(agent *model.Agent, jobID, message string, logs [
 	if job.Status != model.JobRunning {
 		return nil
 	}
+	message := in.ErrorMessage
+	logs := in.Logs
 	if message == "" {
 		message = "Agent reported failure"
 	}
@@ -230,8 +344,14 @@ func (s *Service) FailAgentJob(agent *model.Agent, jobID, message string, logs [
 		logs = []model.LogEntry{}
 	}
 	logs = append(logs, model.LogEntry{Time: model.Now(), Level: "error", Message: message})
-	if err := s.store.MarkJobFailed(job.ID, message, logs, durationMs); err != nil {
+	if err := s.store.MarkJobFailed(job.ID, message, logs, in.DurationMs); err != nil {
 		return err
+	}
+	if job.Kind == model.JobKindCleanup {
+		if err := s.applyCleanupOutcomes(job, in.Files, message); err != nil {
+			return err
+		}
+		return nil
 	}
 	s.notifyJobEvent(job, "failure", errors.New(message), nil)
 	return nil

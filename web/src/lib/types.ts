@@ -214,6 +214,9 @@ export interface Agent {
   server_count: number;
   status: string;
   online: boolean;
+  version_status: string;
+  version_label: string;
+  needs_update: boolean;
 }
 
 export interface DashboardStats {
