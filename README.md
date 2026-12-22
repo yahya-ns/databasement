@@ -83,6 +83,8 @@ Runtime application settings live in the SQLite `settings` table and are editabl
 | `DATABASEMENT_DB_PATH` | `<data dir>/databasement.db` | SQLite database file path |
 | `DATABASEMENT_APP_KEY` | generated at `<data dir>/app.key` | 32-byte secret used to encrypt stored credentials, tokens and volume secrets. Accepts 64-char hex, base64, a 32-char string, or any passphrase (hashed with SHA-256). |
 | `DATABASEMENT_WORKERS` | `2` | Number of embedded job worker goroutines (1-32) |
+| `DATABASEMENT_UPLOAD_ATTEMPTS` | `3` | Attempts for uploading a backup archive to a volume, retried with exponential backoff |
+| `DATABASEMENT_UPLOAD_RETRY_BACKOFF` | `500ms` | Initial retry delay for volume uploads; doubles after each failed attempt |
 | `DATABASEMENT_DEBUG` | unset | Set to `true` for debug behavior |
 | `DATABASEMENT_URL` | unset | When set, the binary starts in agent mode and needs no database |
 | `DATABASEMENT_AGENT_TOKEN` | unset | Agent token created from the Agents page |

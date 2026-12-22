@@ -5,190 +5,140 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
-	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
+
+	"databasement/internal/model"
 )
 
-// normalizeRemoteName validates a slash-separated storage object name.
-func normalizeRemoteName(name string) (string, error) {
-	name = strings.ReplaceAll(name, "\\", "/")
-	cleaned := path.Clean(name)
-	if cleaned == "." || cleaned == "" {
-		return "", fmt.Errorf("invalid storage file name")
-	}
-	if strings.HasPrefix(cleaned, "../") || cleaned == ".." || strings.HasPrefix(cleaned, "/") {
-		return "", fmt.Errorf("invalid storage file name: %s", name)
-	}
-	return cleaned, nil
+// Filesystem is the storage backend used to transfer backup archives to and
+// from a volume.
+type Filesystem interface {
+	PutFile(ctx context.Context, localPath, remoteName string) error
+	GetFile(ctx context.Context, remoteName, localPath string) error
+	OpenReader(ctx context.Context, remoteName string) (io.ReadCloser, error)
+	DeleteFile(ctx context.Context, remoteName string) error
+	TestConnection(ctx context.Context) error
 }
 
-func localBasePath(vol VolumeConfig) (string, error) {
-	base := strings.TrimSpace(vol.String("path"))
-	if base == "" {
-		return "", fmt.Errorf("volume %q has no local path configured", vol.Name)
+// filesystemFor builds the storage backend for a volume configuration.
+func filesystemFor(vol VolumeConfig) (Filesystem, error) {
+	switch strings.TrimSpace(vol.Type) {
+	case "", string(model.VolumeLocal):
+		return newLocalFilesystem(vol)
+	default:
+		return nil, fmt.Errorf("volume type %q is not supported yet (only local volumes are implemented so far)", vol.Type)
 	}
-	abs, err := filepath.Abs(base)
-	if err != nil {
-		return "", err
-	}
-	return abs, nil
 }
 
-func localTarget(vol VolumeConfig, remoteName string) (string, error) {
-	base, err := localBasePath(vol)
-	if err != nil {
-		return "", err
-	}
-	clean, err := normalizeRemoteName(remoteName)
-	if err != nil {
-		return "", err
-	}
-	target := filepath.Join(base, filepath.FromSlash(clean))
-	rel, err := filepath.Rel(base, target)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("storage path escapes volume root")
-	}
-	return target, nil
+const (
+	defaultUploadAttempts = 3
+	defaultUploadBackoff  = 500 * time.Millisecond
+)
+
+// uploadPolicy controls the retry behaviour of PutFile.
+type uploadPolicy struct {
+	attempts int
+	backoff  time.Duration
 }
 
-func checkVolumeType(vol VolumeConfig) error {
-	if vol.Type != "" && vol.Type != "local" {
-		return fmt.Errorf("volume type %q is not supported yet (only local volumes are implemented so far)", vol.Type)
+// uploadPolicyFromEnv reads the upload retry configuration from the
+// environment, falling back to three attempts with exponential backoff.
+func uploadPolicyFromEnv() uploadPolicy {
+	policy := uploadPolicy{attempts: defaultUploadAttempts, backoff: defaultUploadBackoff}
+	if raw := strings.TrimSpace(os.Getenv("DATABASEMENT_UPLOAD_ATTEMPTS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 1 {
+			policy.attempts = n
+		}
 	}
-	return nil
+	if raw := strings.TrimSpace(os.Getenv("DATABASEMENT_UPLOAD_RETRY_BACKOFF")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d >= 0 {
+			policy.backoff = d
+		}
+	}
+	return policy
+}
+
+// putFileWithRetry uploads a file, retrying failures with exponential backoff.
+// It stops early when the context is cancelled and returns the last error once
+// the attempts are exhausted.
+func putFileWithRetry(ctx context.Context, fs Filesystem, localPath, remoteName string, policy uploadPolicy) error {
+	if policy.attempts < 1 {
+		policy.attempts = 1
+	}
+	var lastErr error
+	delay := policy.backoff
+	for attempt := 1; attempt <= policy.attempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			if lastErr != nil {
+				return lastErr
+			}
+			return err
+		}
+		err := fs.PutFile(ctx, localPath, remoteName)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if attempt == policy.attempts {
+			break
+		}
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return lastErr
+			case <-timer.C:
+			}
+		}
+		delay *= 2
+	}
+	return fmt.Errorf("upload failed after %d attempt(s): %w", policy.attempts, lastErr)
 }
 
 // PutFile uploads localPath to the volume under remoteName.
 func PutFile(ctx context.Context, vol VolumeConfig, localPath, remoteName string) error {
-	if err := checkVolumeType(vol); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	target, err := localTarget(vol, remoteName)
+	fs, err := filesystemFor(vol)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
-		return fmt.Errorf("create volume directory: %w", err)
-	}
-	in, err := os.Open(localPath)
-	if err != nil {
-		return fmt.Errorf("open local file: %w", err)
-	}
-	defer in.Close()
-	tmp := target + ".part"
-	out, err := os.Create(tmp)
-	if err != nil {
-		return fmt.Errorf("create destination file: %w", err)
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		_ = os.Remove(tmp)
-		return fmt.Errorf("write destination file: %w", err)
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, target); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("finalize destination file: %w", err)
-	}
-	return nil
+	return putFileWithRetry(ctx, fs, localPath, remoteName, uploadPolicyFromEnv())
 }
 
 // GetFile downloads remoteName from the volume into localPath.
 func GetFile(ctx context.Context, vol VolumeConfig, remoteName, localPath string) error {
-	if err := checkVolumeType(vol); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	source, err := localTarget(vol, remoteName)
+	fs, err := filesystemFor(vol)
 	if err != nil {
 		return err
 	}
-	in, err := os.Open(source)
-	if err != nil {
-		return fmt.Errorf("open stored file: %w", err)
-	}
-	defer in.Close()
-	out, err := os.Create(localPath)
-	if err != nil {
-		return fmt.Errorf("create local file: %w", err)
-	}
-	defer out.Close()
-	if _, err := io.Copy(out, in); err != nil {
-		return fmt.Errorf("copy stored file: %w", err)
-	}
-	return out.Close()
+	return fs.GetFile(ctx, remoteName, localPath)
 }
 
 // OpenReader opens a stored file for streaming (used by snapshot downloads).
 func OpenReader(ctx context.Context, vol VolumeConfig, remoteName string) (io.ReadCloser, error) {
-	if err := checkVolumeType(vol); err != nil {
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	source, err := localTarget(vol, remoteName)
+	fs, err := filesystemFor(vol)
 	if err != nil {
 		return nil, err
 	}
-	return os.Open(source)
+	return fs.OpenReader(ctx, remoteName)
 }
 
 // DeleteFile removes remoteName from the volume. Missing files are not an error.
 func DeleteFile(ctx context.Context, vol VolumeConfig, remoteName string) error {
-	if err := checkVolumeType(vol); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	target, err := localTarget(vol, remoteName)
+	fs, err := filesystemFor(vol)
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("delete stored file: %w", err)
-	}
-	return nil
+	return fs.DeleteFile(ctx, remoteName)
 }
 
 // TestVolume verifies that the volume can be written to.
 func TestVolume(ctx context.Context, vol VolumeConfig) error {
-	if err := checkVolumeType(vol); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	base, err := localBasePath(vol)
+	fs, err := filesystemFor(vol)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(base, 0o750); err != nil {
-		return fmt.Errorf("create volume directory: %w", err)
-	}
-	probe, err := os.CreateTemp(base, ".databasement-probe-*")
-	if err != nil {
-		return fmt.Errorf("volume path is not writable: %w", err)
-	}
-	name := probe.Name()
-	if _, err := probe.WriteString("ok"); err != nil {
-		probe.Close()
-		os.Remove(name)
-		return fmt.Errorf("write probe: %w", err)
-	}
-	if err := probe.Close(); err != nil {
-		os.Remove(name)
-		return err
-	}
-	return os.Remove(name)
+	return fs.TestConnection(ctx)
 }
