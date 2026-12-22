@@ -36,6 +36,11 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
+	return newTestEnvWith(t, nil)
+}
+
+func newTestEnvWith(t *testing.T, configure func(*api.Deps)) *testEnv {
+	t.Helper()
 	dir := t.TempDir()
 	cipher, err := cryptox.NewCipher(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
@@ -59,7 +64,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	ctx, cancel := context.WithCancel(context.Background())
 	svc.Start(ctx)
 
-	server := api.NewServer(api.Deps{
+	deps := api.Deps{
 		Store:   st,
 		Jobs:    svc,
 		Engine:  eng,
@@ -70,7 +75,11 @@ func newTestEnv(t *testing.T) *testEnv {
 		Addr:    ":2226",
 		DBPath:  filepath.Join(dir, "test.db"),
 		Workers: 1,
-	})
+	}
+	if configure != nil {
+		configure(&deps)
+	}
+	server := api.NewServer(deps)
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(func() {
 		ts.Close()

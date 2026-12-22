@@ -24,6 +24,19 @@
   let profileEmail = $state(app.user?.email ?? '');
   let profileError = $state('');
   let savingProfile = $state(false);
+  let resendingVerification = $state(false);
+
+  async function resendVerification() {
+    resendingVerification = true;
+    try {
+      await api.post('/api/v1/auth/email/verification-notification');
+      app.toast('Verification email sent.');
+    } catch (err) {
+      app.notifyError(err);
+    } finally {
+      resendingVerification = false;
+    }
+  }
 
   async function saveProfile(event: SubmitEvent) {
     event.preventDefault();
@@ -238,8 +251,20 @@
         <label class="form-control w-full">
           <span class="label-text mb-1 block text-sm font-medium">Email</span>
           <input class="input input-bordered w-full" type="email" bind:value={profileEmail} required autocomplete="email" />
-          <span class="mt-1 text-xs text-base-content/60">Used to sign in to Databasement.</span>
+          <span class="mt-1 text-xs text-base-content/60">
+            Used to sign in to Databasement. Changing it requires verifying the new address.
+          </span>
         </label>
+
+        {#if app.user && !app.user.email_verified_at}
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-box border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
+            <span>Your email address is not verified yet.</span>
+            <button type="button" class="btn btn-outline btn-xs" onclick={resendVerification} disabled={resendingVerification}>
+              {#if resendingVerification}<span class="loading loading-spinner loading-xs"></span>{/if}
+              Resend verification email
+            </button>
+          </div>
+        {/if}
 
         <div class="card-actions justify-end">
           <button type="submit" class="btn btn-primary btn-sm" disabled={savingProfile || profileName.trim() === '' || profileEmail.trim() === ''}>

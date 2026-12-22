@@ -143,13 +143,14 @@ func (s *Server) superAdmin(next func(http.ResponseWriter, *http.Request, *princ
 
 // userView is the safe user shape sent to the SPA.
 type userView struct {
-	ID           int64    `json:"id"`
-	Name         string   `json:"name"`
-	Email        string   `json:"email"`
-	IsSuperAdmin bool     `json:"is_super_admin"`
-	Locale       string   `json:"locale"`
-	Role         string   `json:"role"`
-	Abilities    []string `json:"abilities"`
+	ID              int64    `json:"id"`
+	Name            string   `json:"name"`
+	Email           string   `json:"email"`
+	EmailVerifiedAt *string  `json:"email_verified_at"`
+	IsSuperAdmin    bool     `json:"is_super_admin"`
+	Locale          string   `json:"locale"`
+	Role            string   `json:"role"`
+	Abilities       []string `json:"abilities"`
 }
 
 func makeUserView(u *model.User) userView {
@@ -157,14 +158,20 @@ func makeUserView(u *model.User) userView {
 	if abilities == nil {
 		abilities = []string{}
 	}
+	var verifiedAt *string
+	if u.EmailVerifiedAt != "" {
+		value := u.EmailVerifiedAt
+		verifiedAt = &value
+	}
 	return userView{
-		ID:           u.ID,
-		Name:         u.Name,
-		Email:        u.Email,
-		IsSuperAdmin: u.IsSuperAdmin,
-		Locale:       u.Locale,
-		Role:         u.Role,
-		Abilities:    abilities,
+		ID:              u.ID,
+		Name:            u.Name,
+		Email:           u.Email,
+		EmailVerifiedAt: verifiedAt,
+		IsSuperAdmin:    u.IsSuperAdmin,
+		Locale:          u.Locale,
+		Role:            u.Role,
+		Abilities:       abilities,
 	}
 }
 

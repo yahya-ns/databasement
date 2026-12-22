@@ -36,6 +36,7 @@ func (s *Server) applicationEnvironmentRows() []environmentRow {
 		envRow("DATABASEMENT_ADDR", s.deps.Addr, "HTTP listen address for the server."),
 		envRow("DATABASEMENT_DATA_DIR", s.deps.DataDir, "Directory for the SQLite database, generated app key and job temp files."),
 		envRow("DATABASEMENT_DB_PATH", s.deps.DBPath, "SQLite database file path."),
+		envRow("DATABASEMENT_APP_URL", s.deps.AppURL, "Public base URL used in emailed password reset and verification links."),
 		envRow("DATABASEMENT_WORKERS", strconv.Itoa(workers), "Number of embedded job worker goroutines."),
 	}
 }

@@ -250,6 +250,8 @@ func runServer(ctx context.Context, cfg *config.Config, logger *log.Logger) erro
 		Debug:   cfg.Debug,
 		Addr:    cfg.Addr,
 		DBPath:  cfg.DBPath,
+		AppURL:  cfg.AppURL,
+		Mail:    cfg.Mail,
 		Workers: cfg.Workers,
 		Logger:  logger,
 	})

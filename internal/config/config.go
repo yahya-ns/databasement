@@ -30,6 +30,7 @@ type Config struct {
 	Addr                string
 	DataDir             string
 	DBPath              string
+	AppURL              string
 	AppKey              string
 	Workers             int
 	Debug               bool
@@ -62,6 +63,7 @@ func Load() (*Config, error) {
 		Addr:                envOr("DATABASEMENT_ADDR", DefaultAddr),
 		DataDir:             absData,
 		DBPath:              envOr("DATABASEMENT_DB_PATH", filepath.Join(absData, "databasement.db")),
+		AppURL:              strings.TrimRight(os.Getenv("DATABASEMENT_APP_URL"), "/"),
 		AppKey:              os.Getenv("DATABASEMENT_APP_KEY"),
 		Workers:             workers,
 		Debug:               os.Getenv("DATABASEMENT_DEBUG") == "true",

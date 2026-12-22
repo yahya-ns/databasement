@@ -39,8 +39,8 @@ func (s *Store) CreateFirstUser(name, email, passwordHash, organizationName stri
 		org.ID, org.Name, now, now); err != nil {
 		return nil, nil, fmt.Errorf("create organization: %w", err)
 	}
-	res, err := tx.Exec(`INSERT INTO users (name, email, password_hash, is_super_admin, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)`,
-		name, strings.TrimSpace(email), passwordHash, now, now)
+	res, err := tx.Exec(`INSERT INTO users (name, email, password_hash, is_super_admin, email_verified_at, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?)`,
+		name, strings.TrimSpace(email), passwordHash, now, now, now)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create user: %w", err)
 	}
@@ -55,15 +55,16 @@ func (s *Store) CreateFirstUser(name, email, passwordHash, organizationName stri
 		return nil, nil, err
 	}
 	user := &model.User{
-		ID:           id,
-		Name:         name,
-		Email:        strings.TrimSpace(email),
-		PasswordHash: passwordHash,
-		IsSuperAdmin: true,
-		Locale:       "en",
-		CreatedAt:    now,
-		UpdatedAt:    now,
-		Role:         "admin",
+		ID:              id,
+		Name:            name,
+		Email:           strings.TrimSpace(email),
+		PasswordHash:    passwordHash,
+		IsSuperAdmin:    true,
+		Locale:          "en",
+		EmailVerifiedAt: now,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+		Role:            "admin",
 	}
 	return user, org, nil
 }
@@ -166,30 +167,32 @@ func (s *Store) CreateUser(name, email, passwordHash string, isSuperAdmin bool, 
 func scanUser(scan func(dest ...any) error) (*model.User, error) {
 	u := &model.User{}
 	var super int
+	var verified sql.NullString
 	var role sql.NullString
-	if err := scan(&u.ID, &u.Name, &u.Email, &u.PasswordHash, &super, &u.Locale, &u.CreatedAt, &u.UpdatedAt, &role); err != nil {
+	if err := scan(&u.ID, &u.Name, &u.Email, &u.PasswordHash, &super, &u.Locale, &verified, &u.CreatedAt, &u.UpdatedAt, &role); err != nil {
 		return nil, err
 	}
 	u.IsSuperAdmin = super == 1
+	u.EmailVerifiedAt = verified.String
 	u.Role = role.String
 	return u, nil
 }
 
 // GetUserByID loads a user by id (without org role).
 func (s *Store) GetUserByID(id int64) (*model.User, error) {
-	row := s.db.QueryRow(`SELECT id, name, email, password_hash, is_super_admin, locale, created_at, updated_at, NULL FROM users WHERE id = ?`, id)
+	row := s.db.QueryRow(`SELECT id, name, email, password_hash, is_super_admin, locale, email_verified_at, created_at, updated_at, NULL FROM users WHERE id = ?`, id)
 	return scanUser(row.Scan)
 }
 
 // GetUserByEmail loads a user by email (case-insensitive).
 func (s *Store) GetUserByEmail(email string) (*model.User, error) {
-	row := s.db.QueryRow(`SELECT id, name, email, password_hash, is_super_admin, locale, created_at, updated_at, NULL FROM users WHERE email = ?`, strings.TrimSpace(email))
+	row := s.db.QueryRow(`SELECT id, name, email, password_hash, is_super_admin, locale, email_verified_at, created_at, updated_at, NULL FROM users WHERE email = ?`, strings.TrimSpace(email))
 	return scanUser(row.Scan)
 }
 
 // GetUserInOrg loads a user together with their role in an organization.
 func (s *Store) GetUserInOrg(id int64, orgID string) (*model.User, error) {
-	row := s.db.QueryRow(`SELECT u.id, u.name, u.email, u.password_hash, u.is_super_admin, u.locale, u.created_at, u.updated_at, ou.role
+	row := s.db.QueryRow(`SELECT u.id, u.name, u.email, u.password_hash, u.is_super_admin, u.locale, u.email_verified_at, u.created_at, u.updated_at, ou.role
 		FROM users u JOIN organization_user ou ON ou.user_id = u.id
 		WHERE u.id = ? AND ou.organization_id = ?`, id, orgID)
 	return scanUser(row.Scan)
@@ -197,7 +200,7 @@ func (s *Store) GetUserInOrg(id int64, orgID string) (*model.User, error) {
 
 // ListUsers lists the users of an organization with their role.
 func (s *Store) ListUsers(orgID string) ([]model.User, error) {
-	rows, err := s.db.Query(`SELECT u.id, u.name, u.email, u.password_hash, u.is_super_admin, u.locale, u.created_at, u.updated_at, ou.role
+	rows, err := s.db.Query(`SELECT u.id, u.name, u.email, u.password_hash, u.is_super_admin, u.locale, u.email_verified_at, u.created_at, u.updated_at, ou.role
 		FROM users u JOIN organization_user ou ON ou.user_id = u.id
 		WHERE ou.organization_id = ? ORDER BY u.name ASC`, orgID)
 	if err != nil {
@@ -215,10 +218,13 @@ func (s *Store) ListUsers(orgID string) ([]model.User, error) {
 	return out, rows.Err()
 }
 
-// UpdateUserFields updates the editable profile fields of a user.
+// UpdateUserFields updates the editable profile fields of a user. Changing the
+// email address clears any previous email verification.
 func (s *Store) UpdateUserFields(id int64, name, email string) error {
-	_, err := s.db.Exec(`UPDATE users SET name = ?, email = ?, updated_at = ? WHERE id = ?`,
-		name, strings.TrimSpace(email), model.Now(), id)
+	email = strings.TrimSpace(email)
+	_, err := s.db.Exec(`UPDATE users SET name = ?, email = ?,
+		email_verified_at = CASE WHEN lower(email) = lower(?) THEN email_verified_at ELSE NULL END,
+		updated_at = ? WHERE id = ?`, name, email, email, model.Now(), id)
 	return err
 }
 

@@ -72,8 +72,14 @@
     app.applyTheme();
   });
 
+  const isAuthPage =
+    router.path === '/login' ||
+    router.path === '/setup' ||
+    router.path === '/forgot-password' ||
+    router.path === '/reset-password';
+
   $effect(() => {
-    if (app.ready && app.authenticated && (router.path === '/login' || router.path === '/setup')) {
+    if (app.ready && app.authenticated && isAuthPage) {
       navigate('/', { replace: true });
     }
   });
@@ -125,7 +131,7 @@
     <span class="loading loading-spinner loading-lg text-primary"></span>
     <p class="text-sm text-base-content/60">Starting Databasement…</p>
   </div>
-{:else if !app.authenticated}
+{:else if !app.authenticated || router.path === '/verify-email'}
   <Login />
 {:else}
   <div class="drawer lg:drawer-open">

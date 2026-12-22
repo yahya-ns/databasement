@@ -466,17 +466,18 @@ type Membership struct {
 
 // User is an application account.
 type User struct {
-	ID            int64        `json:"id"`
-	Name          string       `json:"name"`
-	Email         string       `json:"email"`
-	PasswordHash  string       `json:"-"`
-	IsSuperAdmin  bool         `json:"is_super_admin"`
-	Locale        string       `json:"locale"`
-	CreatedAt     string       `json:"created_at"`
-	UpdatedAt     string       `json:"updated_at"`
-	Role          string       `json:"role,omitempty"`
-	Organizations []Membership `json:"organizations,omitempty"`
-	Abilities     []string     `json:"abilities,omitempty"`
+	ID              int64        `json:"id"`
+	Name            string       `json:"name"`
+	Email           string       `json:"email"`
+	PasswordHash    string       `json:"-"`
+	IsSuperAdmin    bool         `json:"is_super_admin"`
+	Locale          string       `json:"locale"`
+	EmailVerifiedAt string       `json:"email_verified_at"`
+	CreatedAt       string       `json:"created_at"`
+	UpdatedAt       string       `json:"updated_at"`
+	Role            string       `json:"role,omitempty"`
+	Organizations   []Membership `json:"organizations,omitempty"`
+	Abilities       []string     `json:"abilities,omitempty"`
 }
 
 // Agent is a remote backup runner registered in an organization.

@@ -8,6 +8,7 @@ export interface UserView {
   id: number;
   name: string;
   email: string;
+  email_verified_at: string | null;
   is_super_admin: boolean;
   locale: string;
   role: string;

@@ -19,6 +19,7 @@ The original Laravel application stays at the repository root; everything for th
 - Notification channel framework: organization-scoped notification channels with encrypted secrets (`GET`/`POST`/`PUT`/`DELETE /api/v1/notification-channels`, `POST /api/v1/notification-channels/{id}/test`), per-server `notification_trigger` (`all`/`success`/`failure`/`none`) and `notification_channel_selection` (`all`/`selected` + `notification_channel_ids`) routing, and automatic dispatch after local and agent backup/restore jobs. Delivery senders are pluggable per channel type.
 - Remote agents: the same binary runs as an agent that claims backup/restore/discover jobs and executes them where the database is reachable.
 - Organizations and roles (`admin`, `member`, `operator`, `viewer`, plus super admins), personal API tokens, session auth.
+- Password reset and email verification: unauthenticated `POST /api/v1/auth/forgot-password` (always generic, never reveals whether an address exists), `POST /api/v1/auth/reset-password` (one-time token, 60-minute expiry, invalidates existing sessions), `POST /api/v1/auth/verify-email` (one-time token), and authenticated `POST /api/v1/auth/email/verification-notification` to resend. Tokens are stored hashed; emails use the global SMTP config and link to the SPA pages `/reset-password` / `/verify-email` under `DATABASEMENT_APP_URL` (falling back to the request host). New users and changed email addresses receive a verification email; the Login page has a "Forgot your password?" flow and Settings shows verification status.
 - Fully embedded frontend (`web/dist` is compiled into the binary with `go:embed`).
 
 Supported storage volumes are local, Amazon S3/S3-compatible (including MinIO, R2, Spaces and B2), SFTP, FTP (including explicit FTPS via `ssl`), and Google Drive (OAuth2 refresh token; `client_secret` and `refresh_token` are encrypted at rest and never returned by the API). MySQL/PostgreSQL/MSSQL/MongoDB/Redis/Firebird dumps require the matching client binaries (`mysqldump`, `pg_dump`, etc.) on the machine running the job. Encrypted backups additionally require a 7-Zip binary (`7z`/`7zz`/`7za`, overridable via `DATABASEMENT_7Z`); the encryption key comes from `DATABASEMENT_BACKUP_ENCRYPTION_KEY` or, when unset, the application key.
@@ -87,6 +88,8 @@ Runtime application settings live in the SQLite `settings` table and are editabl
 
 Snapshot file verification is configured by the `backup.verify_files` (default `true`) and `backup.verify_files_cron` (default `0 5 * * *`) settings, overridden by the `DATABASEMENT_VERIFY_FILES` and `DATABASEMENT_VERIFY_FILES_CRON` environment variables. The scheduler records its last run in `backup.verify_files_last_run`. `POST /api/v1/snapshots/verify` (requires `manage-backup-settings`) runs a manual check for the caller's organization and returns the number of snapshots, files, missing files and newly missing snapshots.
 
+New accounts and email changes trigger a verification email when SMTP is configured; the verification status is exposed as `email_verified_at` on user responses and can be resent from Settings or `POST /api/v1/auth/email/verification-notification`. Password reset tokens expire after 60 minutes and verification tokens after 24 hours; both are single-use and stored only as SHA-256 hashes. Email links use `DATABASEMENT_APP_URL` when set and otherwise the incoming request host.
+
 Global backup job settings live in the same `settings` table and are editable from the **Configuration → Backup** tab:
 
 - `GET /api/v1/settings/backup` (any authenticated member) returns `job_tries` (default `3`), `job_timeout` (seconds, default `7200`), `job_backoff` (seconds, default `60`), `verify_files` and `verify_files_cron`, plus whether the caller may modify them. Hook scripts (`post_backup_script`, `post_restore_script`) are returned only to super admins and are `null` for everyone else.
@@ -116,13 +119,14 @@ Notification channels live in the **Configuration → Notifications** tab and ar
 | `DATABASEMENT_AGENT_TOKEN` | unset | Agent token created from the Agents page |
 | `DATABASEMENT_VERIFY_FILES` | `true` | Enable the scheduled snapshot file verification (overrides `backup.verify_files`) |
 | `DATABASEMENT_VERIFY_FILES_CRON` | `0 5 * * *` | Cron expression for scheduled verification (overrides `backup.verify_files_cron`) |
+| `DATABASEMENT_APP_URL` | request host | Public base URL used in emailed password reset and verification links (for example `https://backup.example.com`) |
 | `DATABASEMENT_MAIL_URL` | unset | Optional SMTP DSN (`smtp://user:pass@host:587?auto_tls=false` or `smtps://...`); overrides host/port/username/password/scheme. Percent-encode special characters in credentials |
 | `DATABASEMENT_MAIL_HOST` | `127.0.0.1` | SMTP host for email notification channels |
 | `DATABASEMENT_MAIL_PORT` | `2525` | SMTP port (use `465` with `smtps`, `587` with `smtp` STARTTLS, `25` unencrypted) |
 | `DATABASEMENT_MAIL_SCHEME` | `smtp` | `smtp` (negotiates STARTTLS when advertised) or `smtps` (implicit TLS) |
 | `DATABASEMENT_MAIL_USERNAME` | unset | SMTP username (AUTH PLAIN when set) |
 | `DATABASEMENT_MAIL_PASSWORD` | unset | SMTP password |
-| `DATABASEMENT_MAIL_FROM_ADDRESS` | `databasement@localhost` | Sender address for notification emails |
+| `DATABASEMENT_MAIL_FROM_ADDRESS` | `databasement@localhost` | Sender address for notification and account emails |
 | `DATABASEMENT_MAIL_FROM_NAME` | `Databasement` | Sender display name |
 | `DATABASEMENT_MAIL_TIMEOUT` | `10` | SMTP connection timeout in seconds |
 

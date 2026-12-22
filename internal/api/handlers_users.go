@@ -95,6 +95,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request, p *pri
 		s.writeErr(w, err)
 		return
 	}
+	s.notifyVerificationEmail(r, created)
 	writeJSON(w, http.StatusCreated, map[string]any{"user": makeUserView(created)})
 }
 
@@ -197,6 +198,12 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, p *pri
 			s.writeErr(w, err)
 			return
 		}
+	}
+	if !strings.EqualFold(target.Email, email) {
+		updated := *target
+		updated.Email = email
+		updated.EmailVerifiedAt = ""
+		s.notifyVerificationEmail(r, &updated)
 	}
 	updated, err := s.deps.Store.GetUserInOrg(target.ID, p.OrgID)
 	if err != nil {

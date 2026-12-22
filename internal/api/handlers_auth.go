@@ -162,9 +162,15 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request, p *princi
 		s.writeErr(w, err)
 		return
 	}
+	oldEmail := p.User.Email
 	if err := s.deps.Store.UpdateUserFields(p.User.ID, in.Name, in.Email); err != nil {
 		s.writeErr(w, err)
 		return
+	}
+	if !strings.EqualFold(oldEmail, in.Email) {
+		if updated, err := s.deps.Store.GetUserByID(p.User.ID); err == nil {
+			s.notifyVerificationEmail(r, updated)
+		}
 	}
 	refreshed, err := s.buildPrincipal(p.User.ID, nullString(p.OrgID), p.ViaCookie, p.SessionHash)
 	if err != nil {

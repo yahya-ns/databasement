@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 	"databasement/internal/cryptox"
 	"databasement/internal/engine"
 	"databasement/internal/jobs"
+	"databasement/internal/mail"
 	"databasement/internal/store"
 )
 
@@ -28,8 +30,12 @@ type Deps struct {
 	Debug   bool
 	Addr    string
 	DBPath  string
-	Workers int
-	Logger  *log.Logger
+	AppURL  string
+	Mail    mail.Config
+	// SendMail overrides mail.Send (used by tests to capture emails).
+	SendMail func(ctx context.Context, cfg mail.Config, msg mail.Message) error
+	Workers  int
+	Logger   *log.Logger
 }
 
 // Server owns the HTTP routes.
