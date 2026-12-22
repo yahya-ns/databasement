@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"databasement/internal/model"
 )
 
 type mongodbProvider struct{}
@@ -101,7 +103,7 @@ func (mongodbProvider) dump(ctx context.Context, e *Engine, sc ServerConfig, cfg
 	return e.runArgsToFile(ctx, mongodump, args, nil, outFile)
 }
 
-func (mongodbProvider) restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, targetDB, inputFile string, log Logger) error {
+func (mongodbProvider) restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, _ model.RestoreOptions, targetDB, inputFile string, log Logger) error {
 	mongorestore, err := findClient(e, "DATABASEMENT_MONGORESTORE", "mongorestore")
 	if err != nil {
 		return err

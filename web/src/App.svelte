@@ -8,6 +8,7 @@
     Cpu,
     Database,
     HardDrive,
+    History,
     LayoutDashboard,
     ListChecks,
     LogOut,
@@ -27,6 +28,7 @@
   import Dashboard from './pages/Dashboard.svelte';
   import Jobs from './pages/Jobs.svelte';
   import Login from './pages/Login.svelte';
+  import Restores from './pages/Restores.svelte';
   import Schedules from './pages/Schedules.svelte';
   import ServerForm from './pages/ServerForm.svelte';
   import Servers from './pages/Servers.svelte';
@@ -39,6 +41,7 @@
     { label: 'Dashboard', path: '/', icon: LayoutDashboard },
     { label: 'Database Servers', path: '/servers', icon: Database },
     { label: 'Snapshots', path: '/snapshots', icon: Camera },
+    { label: 'Restores', path: '/restores', icon: History },
     { label: 'Jobs', path: '/jobs', icon: ListChecks },
     { label: 'Volumes', path: '/volumes', icon: HardDrive },
     { label: 'Schedules', path: '/schedules', icon: CalendarClock },
@@ -56,6 +59,7 @@
   const isServers = $derived(router.path === '/servers');
   const isServerNew = $derived(router.path === '/servers/new');
   const isSnapshots = $derived(router.path === '/snapshots');
+  const isRestores = $derived(router.path === '/restores');
   const isJobs = $derived(router.path === '/jobs');
   const isVolumes = $derived(router.path === '/volumes');
   const isSchedules = $derived(router.path === '/schedules');
@@ -148,6 +152,8 @@
             <Servers />
           {:else if isSnapshots}
             <Snapshots />
+          {:else if isRestores}
+            <Restores />
           {:else if isJobs}
             <Jobs />
           {:else if isVolumes}

@@ -6,6 +6,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"databasement/internal/model"
 )
 
 type mssqlProvider struct{}
@@ -91,7 +93,7 @@ func (mssqlProvider) dump(ctx context.Context, e *Engine, sc ServerConfig, cfg B
 	return nil
 }
 
-func (mssqlProvider) restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, targetDB, inputFile string, log Logger) error {
+func (mssqlProvider) restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, _ model.RestoreOptions, targetDB, inputFile string, log Logger) error {
 	sqlpackage, err := mssqlSQLPackage(e)
 	if err != nil {
 		return err

@@ -247,6 +247,9 @@ func (e *Engine) Backup(ctx context.Context, wo *WorkOrder, log Logger) (*Backup
 		},
 		Files: []VolumeTransfer{},
 	}
+	if sc.ExtraBool("dump_privileges") {
+		result.Metadata["dump_privileges"] = true
+	}
 
 	var failures []string
 	var quotaErr error
@@ -350,7 +353,7 @@ func (e *Engine) Restore(ctx context.Context, wo *WorkOrder, log Logger) error {
 		targetDB = wo.Snapshot.DatabaseName
 	}
 	logf(log, "info", "Restoring %s database into %s", wo.Snapshot.DatabaseType, targetDB)
-	if err := prov.restore(ctx, e, target, wo.Snapshot, targetDB, dumpPath, log); err != nil {
+	if err := prov.restore(ctx, e, target, wo.Snapshot, wo.RestoreOptions, targetDB, dumpPath, log); err != nil {
 		return fmt.Errorf("restore failed: %w", err)
 	}
 	logf(log, "success", "Restore completed successfully in %s", time.Since(started).Round(time.Millisecond))

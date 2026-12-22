@@ -190,19 +190,26 @@ func (s *Server) handleSnapshotDownload(w http.ResponseWriter, r *http.Request, 
 
 func (s *Server) handleSnapshotRestore(w http.ResponseWriter, r *http.Request, p *principal) {
 	var in struct {
-		TargetServerID     string `json:"target_server_id"`
-		TargetDatabaseName string `json:"target_database_name"`
+		TargetServerID     string               `json:"target_server_id"`
+		TargetDatabaseName string               `json:"target_database_name"`
+		SchemaName         string               `json:"schema_name"`
+		Options            model.RestoreOptions `json:"options"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeValidation(w, "Invalid request body.")
 		return
 	}
-	job, err := s.deps.Jobs.CreateRestoreJob(
+	targetDB := strings.TrimSpace(in.TargetDatabaseName)
+	if targetDB == "" {
+		targetDB = strings.TrimSpace(in.SchemaName)
+	}
+	job, err := s.deps.Jobs.CreateRestoreJobWithOptions(
 		p.OrgID,
 		r.PathValue("id"),
 		strings.TrimSpace(in.TargetServerID),
-		strings.TrimSpace(in.TargetDatabaseName),
+		targetDB,
 		&p.User.ID,
+		in.Options,
 	)
 	if err != nil {
 		s.writeErr(w, err)

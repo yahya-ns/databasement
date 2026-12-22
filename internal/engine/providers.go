@@ -13,7 +13,7 @@ import (
 // connection-test operations.
 type provider interface {
 	dump(ctx context.Context, e *Engine, sc ServerConfig, cfg BackupConfig, dbName, outFile string, log Logger) error
-	restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, targetDB, inputFile string, log Logger) error
+	restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, options model.RestoreOptions, targetDB, inputFile string, log Logger) error
 	listDatabases(ctx context.Context, e *Engine, sc ServerConfig, log Logger) ([]string, error)
 	test(ctx context.Context, e *Engine, sc ServerConfig, dbNames []string, log Logger) (TestResult, error)
 	dumpExtension(sc ServerConfig) string

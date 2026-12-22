@@ -41,7 +41,7 @@ func (redisProvider) dump(ctx context.Context, e *Engine, sc ServerConfig, cfg B
 	return e.runArgsToFile(ctx, client, args, nil, outFile)
 }
 
-func (redisProvider) restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, targetDB, inputFile string, log Logger) error {
+func (redisProvider) restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, _ model.RestoreOptions, targetDB, inputFile string, log Logger) error {
 	return fmt.Errorf("restore is not supported for Redis")
 }
 

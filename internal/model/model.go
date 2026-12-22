@@ -846,10 +846,49 @@ func (j *Job) IsInProgress() bool {
 
 // JobPayload is stored in backup_jobs.payload for restore and discovery jobs.
 type JobPayload struct {
-	SnapshotID         string `json:"snapshot_id,omitempty"`
-	TargetServerID     string `json:"target_server_id,omitempty"`
-	TargetDatabaseName string `json:"target_database_name,omitempty"`
-	BackupID           string `json:"backup_id,omitempty"`
+	SnapshotID         string         `json:"snapshot_id,omitempty"`
+	TargetServerID     string         `json:"target_server_id,omitempty"`
+	TargetDatabaseName string         `json:"target_database_name,omitempty"`
+	BackupID           string         `json:"backup_id,omitempty"`
+	Options            RestoreOptions `json:"options,omitempty"`
+}
+
+// RestoreOptions are the per-restore advanced options, mirroring v1.
+type RestoreOptions struct {
+	ForceDatabase   bool   `json:"force_database,omitempty"`
+	OwnerUser       string `json:"owner_user,omitempty"`
+	ParallelRestore bool   `json:"parallel_restore,omitempty"`
+}
+
+// Normalize trims whitespace and drops values with no effect.
+func (o RestoreOptions) Normalize() RestoreOptions {
+	o.OwnerUser = strings.TrimSpace(o.OwnerUser)
+	return o
+}
+
+// Restore is a restore history record linked to the backup job that ran it.
+// Status, timing and error are read from the linked job so the two never drift.
+type Restore struct {
+	ID                   string         `json:"id"`
+	OrganizationID       string         `json:"organization_id"`
+	JobID                *string        `json:"job_id"`
+	SnapshotID           *string        `json:"snapshot_id"`
+	TargetServerID       *string        `json:"target_server_id"`
+	TargetDatabase       string         `json:"target_database"`
+	Options              RestoreOptions `json:"options"`
+	TriggeredByUserID    *int64         `json:"triggered_by_user_id"`
+	TriggeredByName      string         `json:"triggered_by_name"`
+	Status               string         `json:"status"`
+	DurationMs           int64          `json:"duration_ms"`
+	ErrorMessage         string         `json:"error_message"`
+	StartedAt            *string        `json:"started_at"`
+	CompletedAt          *string        `json:"completed_at"`
+	SnapshotDatabaseName string         `json:"snapshot_database_name"`
+	SnapshotDatabaseType string         `json:"snapshot_database_type"`
+	SnapshotFilename     string         `json:"snapshot_filename"`
+	TargetServerName     string         `json:"target_server_name"`
+	CreatedAt            string         `json:"created_at"`
+	UpdatedAt            string         `json:"updated_at"`
 }
 
 // SanitizeFilenamePart turns an arbitrary name into a safe filename token.

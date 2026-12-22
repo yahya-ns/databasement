@@ -51,8 +51,11 @@ func scanJob(row rowScanner) (*model.Job, error) {
 	return j, nil
 }
 
-// CreateJob inserts a pending job.
-func (s *Store) CreateJob(j *model.Job) error {
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func insertJob(db execer, j *model.Job) error {
 	now := model.Now()
 	if j.ID == "" {
 		j.ID = model.NewID()
@@ -73,12 +76,17 @@ func (s *Store) CreateJob(j *model.Job) error {
 		j.TriggerSource = "manual"
 	}
 	j.CreatedAt, j.UpdatedAt = now, now
-	_, err := s.db.Exec(`INSERT INTO backup_jobs (id, organization_id, database_server_id, backup_id, snapshot_id, kind,
+	_, err := db.Exec(`INSERT INTO backup_jobs (id, organization_id, database_server_id, backup_id, snapshot_id, kind,
 		status, trigger_source, database_name, payload, triggered_by_user_id, agent_id, logs, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		j.ID, j.OrganizationID, j.DatabaseServerID, j.BackupID, j.SnapshotID, j.Kind, j.Status, j.TriggerSource,
 		j.DatabaseName, j.Payload, j.TriggeredByUserID, j.AgentID, j.Logs, now, now)
 	return err
+}
+
+// CreateJob inserts a pending job.
+func (s *Store) CreateJob(j *model.Job) error {
+	return insertJob(s.db, j)
 }
 
 // GetJob loads a job scoped to an organization.

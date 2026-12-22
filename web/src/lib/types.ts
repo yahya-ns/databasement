@@ -297,3 +297,45 @@ export interface BackupSettingsResponse {
   settings: BackupSettings;
   can: { manage: boolean; manage_post_scripts: boolean };
 }
+
+export interface RestoreOptions {
+  force_database?: boolean;
+  owner_user?: string;
+  parallel_restore?: boolean;
+}
+
+export interface Restore {
+  id: string;
+  organization_id: string;
+  job_id: string | null;
+  snapshot_id: string | null;
+  target_server_id: string | null;
+  target_database: string;
+  options: RestoreOptions;
+  triggered_by_user_id: number | null;
+  triggered_by_name: string;
+  status: string;
+  duration_ms: number;
+  error_message: string;
+  started_at: string | null;
+  completed_at: string | null;
+  snapshot_database_name: string;
+  snapshot_database_type: string;
+  snapshot_filename: string;
+  target_server_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RestorePreview {
+  compatible: boolean;
+  errors: string[];
+  warnings: string[];
+  target_database: string;
+  can_force_database: boolean;
+  can_owner_user: boolean;
+  can_parallel_restore: boolean;
+  preserves_privileges: boolean;
+  custom_format: boolean;
+  ownership_statements?: string[];
+}

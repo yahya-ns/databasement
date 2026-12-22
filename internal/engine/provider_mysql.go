@@ -95,7 +95,15 @@ func (mysqlProvider) dump(ctx context.Context, e *Engine, sc ServerConfig, cfg B
 	return e.runArgsToFile(ctx, dumpBin, args, mysqlEnv(sc), outFile)
 }
 
-func (mysqlProvider) restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, targetDB, inputFile string, log Logger) error {
+func mysqlPrepareSQL(targetDB string, force bool) string {
+	create := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", targetDB)
+	if force {
+		return fmt.Sprintf("DROP DATABASE IF EXISTS `%s`; %s", targetDB, create)
+	}
+	return create
+}
+
+func (mysqlProvider) restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, options model.RestoreOptions, targetDB, inputFile string, log Logger) error {
 	_, clientBin, mysqlFlavor, err := (mysqlProvider{}).resolve(e)
 	if err != nil {
 		return err
@@ -104,7 +112,10 @@ func (mysqlProvider) restore(ctx context.Context, e *Engine, sc ServerConfig, sn
 		return fmt.Errorf("invalid target database name %q", targetDB)
 	}
 	sslArgs := mysqlSSLArgs(sc.ExtraBool("ssl_enabled"), mysqlFlavor)
-	createSQL := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", targetDB)
+	createSQL := mysqlPrepareSQL(targetDB, options.ForceDatabase)
+	if options.ForceDatabase {
+		logf(log, "info", "Dropping and recreating target database %s", targetDB)
+	}
 	createArgs := append([]string{}, mysqlBaseArgs(sc)...)
 	createArgs = append(createArgs, "--user="+sc.Username)
 	createArgs = append(createArgs, sslArgs...)

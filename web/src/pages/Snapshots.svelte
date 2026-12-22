@@ -267,7 +267,7 @@
 
   function finishRestore() {
     restoreTarget = null;
-    navigate('/jobs');
+    navigate('/restores');
   }
 </script>
 

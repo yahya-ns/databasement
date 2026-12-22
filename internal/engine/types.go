@@ -166,24 +166,26 @@ type SnapshotRef struct {
 	DatabaseType    string       `json:"database_type"`
 	DatabaseName    string       `json:"database_name"`
 	DumpFormat      string       `json:"dump_format,omitempty"`
+	DumpPrivileges  bool         `json:"dump_privileges,omitempty"`
 	Volume          VolumeConfig `json:"volume"`
 }
 
 // WorkOrder is the self-contained description of a job. Local workers build it
 // from the database; the agent API sends it to agents at claim time.
 type WorkOrder struct {
-	JobID              string         `json:"job_id"`
-	Kind               string         `json:"kind"`
-	DatabaseName       string         `json:"database_name"`
-	Server             ServerConfig   `json:"server"`
-	Backup             BackupConfig   `json:"backup"`
-	Volumes            []VolumeConfig `json:"volumes"`
-	BackupID           string         `json:"backup_id,omitempty"`
-	Snapshot           *SnapshotRef   `json:"snapshot,omitempty"`
-	TargetDatabaseName string         `json:"target_database_name,omitempty"`
-	TargetServer       *ServerConfig  `json:"target_server,omitempty"`
-	PostBackupScript   string         `json:"post_backup_script,omitempty"`
-	PostRestoreScript  string         `json:"post_restore_script,omitempty"`
+	JobID              string               `json:"job_id"`
+	Kind               string               `json:"kind"`
+	DatabaseName       string               `json:"database_name"`
+	Server             ServerConfig         `json:"server"`
+	Backup             BackupConfig         `json:"backup"`
+	Volumes            []VolumeConfig       `json:"volumes"`
+	BackupID           string               `json:"backup_id,omitempty"`
+	Snapshot           *SnapshotRef         `json:"snapshot,omitempty"`
+	TargetDatabaseName string               `json:"target_database_name,omitempty"`
+	TargetServer       *ServerConfig        `json:"target_server,omitempty"`
+	RestoreOptions     model.RestoreOptions `json:"restore_options,omitempty"`
+	PostBackupScript   string               `json:"post_backup_script,omitempty"`
+	PostRestoreScript  string               `json:"post_restore_script,omitempty"`
 }
 
 // VolumeTransfer records the upload result for one volume.

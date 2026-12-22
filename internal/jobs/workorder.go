@@ -252,6 +252,9 @@ func (s *Service) BuildRestoreWorkOrder(job *model.Job) (*engine.WorkOrder, erro
 		DumpFormat:      dumpFormat,
 		Volume:          VolumeConfig(vol),
 	}
+	if privileged, ok := snap.Metadata["dump_privileges"].(bool); ok {
+		ref.DumpPrivileges = privileged
+	}
 	if ref.CompressionType == string(model.CompressionEncrypted) {
 		ref.EncryptionKey = s.engine.BackupEncryptionKey
 	}
@@ -268,6 +271,7 @@ func (s *Service) BuildRestoreWorkOrder(job *model.Job) (*engine.WorkOrder, erro
 		Server:             targetCfg,
 		TargetServer:       &targetCfg,
 		Snapshot:           ref,
+		RestoreOptions:     payload.Options.Normalize(),
 		BackupID:           "",
 		PostRestoreScript:  settings.PostRestoreScript,
 	}, nil
@@ -423,8 +427,23 @@ func (s *Service) TriggerBackup(ctx context.Context, orgID, backupID string, tri
 	return created, nil
 }
 
-// CreateRestoreJob validates a restore request and enqueues a restore job.
-func (s *Service) CreateRestoreJob(orgID, snapshotID, targetServerID, targetDatabase string, triggeredBy *int64) (*model.Job, error) {
+// RestorePreview reports whether a snapshot can be restored onto a target and
+// which options apply, used by the restore form and compatibility endpoint.
+type RestorePreview struct {
+	Compatible          bool     `json:"compatible"`
+	Errors              []string `json:"errors"`
+	Warnings            []string `json:"warnings"`
+	TargetDatabase      string   `json:"target_database"`
+	CanForceDatabase    bool     `json:"can_force_database"`
+	CanOwnerUser        bool     `json:"can_owner_user"`
+	CanParallelRestore  bool     `json:"can_parallel_restore"`
+	PreservesPrivileges bool     `json:"preserves_privileges"`
+	CustomFormat        bool     `json:"custom_format"`
+	OwnershipStatements []string `json:"ownership_statements,omitempty"`
+}
+
+// PreviewRestore validates compatibility of a snapshot and target server.
+func (s *Service) PreviewRestore(orgID, snapshotID, targetServerID, targetDatabase string, options model.RestoreOptions) (*RestorePreview, error) {
 	snap, err := s.store.GetSnapshot(orgID, snapshotID)
 	if err != nil {
 		return nil, err
@@ -433,26 +452,96 @@ func (s *Service) CreateRestoreJob(orgID, snapshotID, targetServerID, targetData
 	if err != nil {
 		return nil, err
 	}
+	options = options.Normalize()
+	targetDB := strings.TrimSpace(targetDatabase)
+	if targetDB == "" {
+		targetDB = snap.DatabaseName
+	}
+	preview := &RestorePreview{
+		Errors:              []string{},
+		Warnings:            []string{},
+		TargetDatabase:      targetDB,
+		CanForceDatabase:    snap.DatabaseType == string(model.DatabasePostgres) || snap.DatabaseType == string(model.DatabaseMySQL),
+		CanOwnerUser:        snap.DatabaseType == string(model.DatabasePostgres),
+		PreservesPrivileges: snap.Metadata["dump_privileges"] == true,
+		CustomFormat:        snap.DatabaseType == string(model.DatabasePostgres) && snap.Metadata["dump_format"] == "custom",
+	}
+	preview.CanParallelRestore = preview.CustomFormat
 	snapType := model.DatabaseType(snap.DatabaseType)
 	if !snapType.SupportsRestore() {
-		return nil, validationf("Automated restore is not supported for %s.", snapType.Label())
+		preview.Errors = append(preview.Errors, fmt.Sprintf("Automated restore is not supported for %s.", snapType.Label()))
 	}
 	if snap.DatabaseType != target.DatabaseType {
-		return nil, validationf("Snapshot database type (%s) does not match the target server type (%s).", snap.DatabaseType, target.DatabaseType)
+		preview.Errors = append(preview.Errors, fmt.Sprintf("Snapshot database type (%s) does not match the target server type (%s).", snap.DatabaseType, target.DatabaseType))
 	}
-	if !snapType.IdentifiesByPath() && strings.TrimSpace(targetDatabase) != "" && !model.ValidIdentifier(targetDatabase) {
-		return nil, validationf("Target database name may only contain letters, digits and underscores.")
+	if !snapType.IdentifiesByPath() && strings.TrimSpace(targetDB) != "" && !model.ValidIdentifier(targetDB) {
+		preview.Errors = append(preview.Errors, "Target database name may only contain letters, digits and underscores.")
 	}
 	if _, err := s.pickSnapshotVolume(snap, target); err != nil {
+		preview.Errors = append(preview.Errors, err.Error())
+	}
+	if options.ForceDatabase && !preview.CanForceDatabase {
+		preview.Warnings = append(preview.Warnings, "Drop and recreate is only supported for MySQL/MariaDB and PostgreSQL targets.")
+	}
+	if options.OwnerUser != "" && !preview.CanOwnerUser {
+		preview.Warnings = append(preview.Warnings, "Ownership transfer only applies to PostgreSQL targets.")
+	}
+	if options.ParallelRestore && !preview.CanParallelRestore {
+		preview.Warnings = append(preview.Warnings, "Parallel restore only applies to PostgreSQL custom-format snapshots.")
+	}
+	if options.ForceDatabase && snap.DatabaseType == string(model.DatabasePostgres) {
+		if targetDB == postgresConnectionDatabase(target) {
+			preview.Errors = append(preview.Errors, fmt.Sprintf("Cannot recreate database %q: it is also the connection database this server connects through.", targetDB))
+		}
+	}
+	if len(options.OwnerUser) > 255 {
+		preview.Errors = append(preview.Errors, "Owner user may be at most 255 characters.")
+	}
+	if preview.CanOwnerUser && options.OwnerUser != "" && len(options.OwnerUser) <= 255 {
+		preview.OwnershipStatements = engine.PostgresOwnershipStatements(targetDB, options.OwnerUser, preview.PreservesPrivileges)
+	}
+	preview.Compatible = len(preview.Errors) == 0
+	return preview, nil
+}
+
+func postgresConnectionDatabase(srv *model.DatabaseServer) string {
+	if db, ok := srv.ExtraConfig["connection_database"].(string); ok && strings.TrimSpace(db) != "" {
+		return strings.TrimSpace(db)
+	}
+	return "postgres"
+}
+
+// CreateRestoreJob validates a restore request and enqueues a restore job with
+// default options.
+func (s *Service) CreateRestoreJob(orgID, snapshotID, targetServerID, targetDatabase string, triggeredBy *int64) (*model.Job, error) {
+	return s.CreateRestoreJobWithOptions(orgID, snapshotID, targetServerID, targetDatabase, triggeredBy, model.RestoreOptions{})
+}
+
+// CreateRestoreJobWithOptions validates a restore request, records the restore
+// history row and enqueues the restore job.
+func (s *Service) CreateRestoreJobWithOptions(orgID, snapshotID, targetServerID, targetDatabase string, triggeredBy *int64, options model.RestoreOptions) (*model.Job, error) {
+	options = options.Normalize()
+	preview, err := s.PreviewRestore(orgID, snapshotID, targetServerID, targetDatabase, options)
+	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(targetDatabase) == "" {
-		targetDatabase = snap.DatabaseName
+	if !preview.Compatible {
+		return nil, validationf("%s", preview.Errors[0])
 	}
+	snap, err := s.store.GetSnapshot(orgID, snapshotID)
+	if err != nil {
+		return nil, err
+	}
+	target, err := s.store.GetServer(orgID, targetServerID)
+	if err != nil {
+		return nil, err
+	}
+	targetDatabase = preview.TargetDatabase
 	payload, _ := json.Marshal(model.JobPayload{
 		SnapshotID:         snap.ID,
 		TargetServerID:     target.ID,
 		TargetDatabaseName: targetDatabase,
+		Options:            options,
 	})
 	job := &model.Job{
 		OrganizationID:    orgID,
@@ -464,7 +553,15 @@ func (s *Service) CreateRestoreJob(orgID, snapshotID, targetServerID, targetData
 		Payload:           string(payload),
 		TriggeredByUserID: triggeredBy,
 	}
-	if err := s.store.CreateJob(job); err != nil {
+	restore := &model.Restore{
+		OrganizationID:    orgID,
+		SnapshotID:        &snap.ID,
+		TargetServerID:    &target.ID,
+		TargetDatabase:    targetDatabase,
+		Options:           options,
+		TriggeredByUserID: triggeredBy,
+	}
+	if err := s.store.CreateRestoreWithJob(job, restore); err != nil {
 		return nil, err
 	}
 	if target.AgentID == nil {

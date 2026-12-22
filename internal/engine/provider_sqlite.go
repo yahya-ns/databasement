@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	_ "modernc.org/sqlite"
+
+	"databasement/internal/model"
 )
 
 type sqliteProvider struct{}
@@ -67,7 +69,7 @@ func sqliteDumpLocal(ctx context.Context, dbName, outFile string) error {
 	return nil
 }
 
-func (sqliteProvider) restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, targetDB, inputFile string, log Logger) error {
+func (sqliteProvider) restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, _ model.RestoreOptions, targetDB, inputFile string, log Logger) error {
 	if sc.SSH != nil && sc.SSH.Host != "" {
 		return sqliteRestoreRemote(ctx, sc, targetDB, inputFile, log)
 	}

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"databasement/internal/model"
 )
 
 type firebirdProvider struct{}
@@ -34,7 +36,7 @@ func (firebirdProvider) dump(ctx context.Context, e *Engine, sc ServerConfig, cf
 	return e.runArgsToFile(ctx, gbak, args, nil, outFile)
 }
 
-func (firebirdProvider) restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, targetDB, inputFile string, log Logger) error {
+func (firebirdProvider) restore(ctx context.Context, e *Engine, sc ServerConfig, snap *SnapshotRef, _ model.RestoreOptions, targetDB, inputFile string, log Logger) error {
 	gbak, err := findClient(e, "DATABASEMENT_GBAK", "gbak")
 	if err != nil {
 		return err

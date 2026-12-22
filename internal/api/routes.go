@@ -63,6 +63,13 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/snapshots/{id}/download", s.ability(model.AbilityDownloadSnapshots, s.handleSnapshotDownload))
 	m.HandleFunc("POST /api/v1/snapshots/{id}/restore", s.ability(model.AbilityOperateRestores, s.handleSnapshotRestore))
 
+	// ---- Restores ----
+	m.HandleFunc("GET /api/v1/restores", s.authed(s.handleListRestores))
+	m.HandleFunc("GET /api/v1/restores/preview", s.authed(s.handlePreviewRestore))
+	m.HandleFunc("POST /api/v1/restores", s.ability(model.AbilityOperateRestores, s.handleCreateRestore))
+	m.HandleFunc("GET /api/v1/restores/{id}", s.authed(s.handleGetRestore))
+	m.HandleFunc("POST /api/v1/restores/{id}/cancel", s.ability(model.AbilityOperateRestores, s.handleCancelRestore))
+
 	// ---- Jobs ----
 	m.HandleFunc("GET /api/v1/jobs", s.authed(s.handleListJobs))
 	m.HandleFunc("GET /api/v1/jobs/{id}", s.authed(s.handleGetJob))
