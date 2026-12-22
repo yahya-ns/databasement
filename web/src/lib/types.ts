@@ -139,6 +139,9 @@ export interface DatabaseServer {
   ssh_username?: string;
   has_ssh_password?: boolean;
   has_ssh_private_key?: boolean;
+  notification_trigger: string;
+  notification_channel_selection: string;
+  notification_channel_ids: string[];
   created_at: string;
   updated_at: string;
   backup?: Backup;
@@ -263,6 +266,30 @@ export interface BackupSettings {
   verify_files_cron: string;
   post_backup_script: string | null;
   post_restore_script: string | null;
+}
+
+export interface NotificationTypeOption {
+  value: string;
+  label: string;
+}
+
+export interface NotificationChannel {
+  id: string;
+  organization_id: string;
+  name: string;
+  type: string;
+  type_label: string;
+  config: Record<string, unknown>;
+  enabled: boolean;
+  stored_secrets: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NotificationChannelsResponse {
+  channels: NotificationChannel[];
+  types: NotificationTypeOption[];
+  can: { manage: boolean };
 }
 
 export interface BackupSettingsResponse {

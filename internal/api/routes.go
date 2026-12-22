@@ -80,6 +80,13 @@ func (s *Server) routes() {
 	m.HandleFunc("PUT /api/v1/users/{id}", s.ability(model.AbilityManageUsers, s.handleUpdateUser))
 	m.HandleFunc("DELETE /api/v1/users/{id}", s.ability(model.AbilityManageUsers, s.handleDeleteUser))
 
+	// ---- Notification channels ----
+	m.HandleFunc("GET /api/v1/notification-channels", s.authed(s.handleListNotificationChannels))
+	m.HandleFunc("POST /api/v1/notification-channels", s.ability(model.AbilityManageNotifications, s.handleCreateNotificationChannel))
+	m.HandleFunc("PUT /api/v1/notification-channels/{id}", s.ability(model.AbilityManageNotifications, s.handleUpdateNotificationChannel))
+	m.HandleFunc("DELETE /api/v1/notification-channels/{id}", s.ability(model.AbilityManageNotifications, s.handleDeleteNotificationChannel))
+	m.HandleFunc("POST /api/v1/notification-channels/{id}/test", s.ability(model.AbilityManageNotifications, s.handleTestNotificationChannel))
+
 	// ---- Settings ----
 	m.HandleFunc("GET /api/v1/settings/application", s.authed(s.handleGetApplicationSettings))
 	m.HandleFunc("PUT /api/v1/settings/application", s.superAdmin(s.handleUpdateApplicationSettings))

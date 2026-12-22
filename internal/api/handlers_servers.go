@@ -43,19 +43,22 @@ type sshInput struct {
 }
 
 type serverInput struct {
-	ID             string         `json:"id"`
-	Name           string         `json:"name"`
-	DatabaseType   string         `json:"database_type"`
-	Host           string         `json:"host"`
-	Port           int            `json:"port"`
-	Username       string         `json:"username"`
-	Password       string         `json:"password"`
-	Description    string         `json:"description"`
-	BackupsEnabled *bool          `json:"backups_enabled"`
-	AgentID        *string        `json:"agent_id"`
-	ExtraConfig    map[string]any `json:"extra_config"`
-	SSH            *sshInput      `json:"ssh"`
-	Backup         *backupInput   `json:"backup"`
+	ID                           string         `json:"id"`
+	Name                         string         `json:"name"`
+	DatabaseType                 string         `json:"database_type"`
+	Host                         string         `json:"host"`
+	Port                         int            `json:"port"`
+	Username                     string         `json:"username"`
+	Password                     string         `json:"password"`
+	Description                  string         `json:"description"`
+	BackupsEnabled               *bool          `json:"backups_enabled"`
+	AgentID                      *string        `json:"agent_id"`
+	ExtraConfig                  map[string]any `json:"extra_config"`
+	SSH                          *sshInput      `json:"ssh"`
+	Backup                       *backupInput   `json:"backup"`
+	NotificationTrigger          string         `json:"notification_trigger"`
+	NotificationChannelSelection string         `json:"notification_channel_selection"`
+	NotificationChannelIDs       []string       `json:"notification_channel_ids"`
 }
 
 // mergeSecretsIntoInput fills blank secret fields from the stored server so
@@ -248,6 +251,46 @@ func (s *Server) buildServer(orgID string, existing *model.DatabaseServer, in *s
 			srv.SSHPrivateKey = in.SSH.PrivateKey
 		}
 	}
+
+	trigger := strings.TrimSpace(in.NotificationTrigger)
+	if trigger == "" {
+		trigger = string(model.NotificationTriggerFailure)
+		if existing != nil && existing.NotificationTrigger != "" {
+			trigger = existing.NotificationTrigger
+		}
+	}
+	if !model.ValidNotificationTrigger(trigger) {
+		return nil, nil, nil, &jobs.ValidationError{Message: "The selected notification trigger is invalid."}
+	}
+	selection := strings.TrimSpace(in.NotificationChannelSelection)
+	if selection == "" {
+		selection = string(model.NotificationChannelSelectionAll)
+		if existing != nil && existing.NotificationChannelSelection != "" {
+			selection = existing.NotificationChannelSelection
+		}
+	}
+	if !model.ValidNotificationChannelSelection(selection) {
+		return nil, nil, nil, &jobs.ValidationError{Message: "The selected notification channel selection is invalid."}
+	}
+	var channelIDs []string
+	if in.NotificationChannelIDs != nil {
+		channelIDs = cleanStrings(in.NotificationChannelIDs)
+	} else if existing != nil {
+		channelIDs = append([]string{}, existing.NotificationChannelIDs...)
+	} else {
+		channelIDs = []string{}
+	}
+	for _, cid := range channelIDs {
+		if _, err := s.deps.Store.GetNotificationChannel(orgID, cid); err != nil {
+			if store.IsNotFound(err) {
+				return nil, nil, nil, &jobs.ValidationError{Message: "One or more selected notification channels do not exist."}
+			}
+			return nil, nil, nil, err
+		}
+	}
+	srv.NotificationTrigger = trigger
+	srv.NotificationChannelSelection = selection
+	srv.NotificationChannelIDs = channelIDs
 
 	if in.Backup == nil {
 		if requireBackup {

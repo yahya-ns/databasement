@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     ArrowLeft,
+    Bell,
     CheckCircle2,
     Database,
     KeyRound,
@@ -24,7 +25,7 @@
   } from '../lib/format';
   import { navigate } from '../lib/router.svelte';
   import { app } from '../lib/state.svelte';
-  import type { Agent, DatabaseServer, Schedule, TestResult, Volume } from '../lib/types';
+  import type { Agent, DatabaseServer, NotificationChannel, Schedule, TestResult, Volume } from '../lib/types';
 
   interface Props {
     id?: string;
@@ -46,12 +47,16 @@
   let volumes = $state<Volume[]>([]);
   let agents = $state<Agent[]>([]);
   let schedules = $state<Schedule[]>([]);
+  let notificationChannels = $state<NotificationChannel[]>([]);
 
   let name = $state('');
   let description = $state('');
   let databaseType = $state('mysql');
   let agentId = $state('');
   let backupsEnabled = $state(true);
+  let notificationTrigger = $state('failure');
+  let notificationChannelSelection = $state('all');
+  let notificationChannelIds = $state<string[]>([]);
 
   let host = $state('');
   let port = $state(3306);
@@ -104,14 +109,16 @@
     loadError = '';
     testResult = null;
     try {
-      const [volRes, agentRes, schedRes] = await Promise.all([
+      const [volRes, agentRes, schedRes, channelRes] = await Promise.all([
         api.get<{ volumes: Volume[] }>('/api/v1/volumes'),
         api.get<{ agents: Agent[] }>('/api/v1/agents'),
         api.get<{ schedules: Schedule[] }>('/api/v1/schedules'),
+        api.get<{ channels: NotificationChannel[] }>('/api/v1/notification-channels'),
       ]);
       volumes = volRes.volumes ?? [];
       agents = agentRes.agents ?? [];
       schedules = schedRes.schedules ?? [];
+      notificationChannels = channelRes.channels ?? [];
       if (serverId) {
         const res = await api.get<{ server: DatabaseServer }>(`/api/v1/servers/${encodeURIComponent(serverId)}`);
         applyServer(res.server);
@@ -131,6 +138,9 @@
     databaseType = 'mysql';
     agentId = '';
     backupsEnabled = true;
+    notificationTrigger = 'failure';
+    notificationChannelSelection = 'all';
+    notificationChannelIds = [];
     host = '';
     port = 3306;
     username = '';
@@ -175,6 +185,9 @@
     databaseType = server.database_type;
     agentId = server.agent_id ?? '';
     backupsEnabled = server.backups_enabled;
+    notificationTrigger = server.notification_trigger || 'failure';
+    notificationChannelSelection = server.notification_channel_selection || 'all';
+    notificationChannelIds = [...(server.notification_channel_ids ?? [])];
     host = server.host ?? '';
     port = server.port || defaultPort(server.database_type);
     username = server.username ?? '';
@@ -322,6 +335,9 @@
       password: sqlite ? '' : password,
       backups_enabled: backupsEnabled,
       agent_id: agentId || null,
+      notification_trigger: notificationTrigger,
+      notification_channel_selection: notificationChannelSelection,
+      notification_channel_ids: notificationChannelSelection === 'selected' ? notificationChannelIds : [],
       extra_config: buildExtraConfig(),
       ssh,
       backup,
@@ -364,6 +380,12 @@
     selectedVolumeIds = selectedVolumeIds.includes(volumeId)
       ? selectedVolumeIds.filter((v) => v !== volumeId)
       : [...selectedVolumeIds, volumeId];
+  }
+
+  function toggleNotificationChannel(channelId: string) {
+    notificationChannelIds = notificationChannelIds.includes(channelId)
+      ? notificationChannelIds.filter((id) => id !== channelId)
+      : [...notificationChannelIds, channelId];
   }
 
   function toggleDatabase(db: string) {
@@ -663,6 +685,62 @@
                     ></textarea>
                   </label>
                 </div>
+              {/if}
+            </div>
+          </section>
+
+          <section class="card border border-base-300 bg-base-100 shadow-sm">
+            <div class="card-body gap-4">
+              <div class="flex items-center gap-2">
+                <Bell size={18} class="text-primary" />
+                <div>
+                  <h2 class="font-semibold">Notifications</h2>
+                  <p class="text-xs text-base-content/60">Send alerts for this server's backup and restore jobs.</p>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <label class="form-control">
+                  <span class="label-text mb-1 block text-sm font-medium">Notify on</span>
+                  <select class="select select-bordered w-full" bind:value={notificationTrigger}>
+                    <option value="failure">Failure only</option>
+                    <option value="success">Success only</option>
+                    <option value="all">All events</option>
+                    <option value="none">None</option>
+                  </select>
+                </label>
+                <label class="form-control">
+                  <span class="label-text mb-1 block text-sm font-medium">Channels</span>
+                  <select class="select select-bordered w-full" bind:value={notificationChannelSelection}>
+                    <option value="all">All channels</option>
+                    <option value="selected">Selected channels</option>
+                  </select>
+                </label>
+              </div>
+
+              {#if notificationChannelSelection === 'selected'}
+                {#if notificationChannels.length === 0}
+                  <div class="alert alert-info alert-soft text-sm">
+                    <span>No notification channels configured yet. Add one on the Configuration → Notifications tab.</span>
+                  </div>
+                {:else}
+                  <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {#each notificationChannels as channel (channel.id)}
+                      <label class="flex cursor-pointer items-center gap-2 rounded-box border border-base-300 p-2 text-sm">
+                        <input
+                          type="checkbox"
+                          class="checkbox checkbox-primary checkbox-sm"
+                          checked={notificationChannelIds.includes(channel.id)}
+                          onchange={() => toggleNotificationChannel(channel.id)}
+                        />
+                        <span class="truncate">{channel.name}</span>
+                        {#if !channel.enabled}
+                          <span class="badge badge-ghost badge-xs">disabled</span>
+                        {/if}
+                      </label>
+                    {/each}
+                  </div>
+                {/if}
               {/if}
             </div>
           </section>

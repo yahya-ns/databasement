@@ -32,6 +32,10 @@ type Service struct {
 
 	now func() time.Time
 
+	// ChannelSenders maps a notification channel type to its delivery
+	// implementation. A missing sender logs a warning and never fails a job.
+	ChannelSenders map[string]ChannelSender
+
 	// execLocalHook is a test hook overriding executeLocal. Nil in production.
 	execLocalHook func(ctx context.Context, job *model.Job, logs *logBuffer, started time.Time) (bool, error)
 
@@ -82,6 +86,7 @@ func New(st *store.Store, eng *engine.Engine, logger *log.Logger, workers int) *
 		now:                  time.Now,
 		wake:                 make(chan struct{}, 1),
 		running:              map[string]context.CancelFunc{},
+		ChannelSenders:       map[string]ChannelSender{},
 	}
 }
 
@@ -253,6 +258,8 @@ func (s *Service) runLocalJob(parent context.Context, job *model.Job) {
 		_ = logs.Flush()
 		if markErr := s.store.MarkJobFailed(job.ID, summary, logs.Snapshot(), duration); markErr != nil {
 			s.logger.Printf("jobs: mark job %s failed: %v", job.ID, markErr)
+		} else if !cancelled {
+			s.notifyJobEvent(job, "failure", errors.New(summary), nil)
 		}
 		return
 	}
@@ -261,6 +268,8 @@ func (s *Service) runLocalJob(parent context.Context, job *model.Job) {
 	}
 	if err := s.store.MarkJobCompleted(job.ID, logs.Snapshot(), duration); err != nil {
 		s.logger.Printf("jobs: mark job %s completed: %v", job.ID, err)
+	} else if final, findErr := s.store.FindJob(job.ID); findErr == nil && final.Status == model.JobCompleted {
+		s.notifyJobEvent(job, "success", nil, nil)
 	}
 }
 
@@ -382,6 +391,7 @@ func (s *Service) executeBackup(ctx context.Context, job *model.Job, logs *logBu
 	if job.BackupID != nil && *job.BackupID != "" {
 		s.ApplyRetention(ctx, *job.BackupID)
 	}
+	s.notifyJobEvent(job, "success", nil, snap)
 	return true, nil
 }
 

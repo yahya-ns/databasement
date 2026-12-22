@@ -513,31 +513,176 @@ func (a *Agent) Status() string {
 	return "never"
 }
 
+// NotificationTrigger controls which job outcomes notify a server's channels.
+type NotificationTrigger string
+
+const (
+	NotificationTriggerAll     NotificationTrigger = "all"
+	NotificationTriggerSuccess NotificationTrigger = "success"
+	NotificationTriggerFailure NotificationTrigger = "failure"
+	NotificationTriggerNone    NotificationTrigger = "none"
+)
+
+// ValidNotificationTrigger reports whether value is a supported trigger.
+func ValidNotificationTrigger(value string) bool {
+	switch NotificationTrigger(value) {
+	case NotificationTriggerAll, NotificationTriggerSuccess, NotificationTriggerFailure, NotificationTriggerNone:
+		return true
+	}
+	return false
+}
+
+// ShouldNotifyOn reports whether the trigger fires for a success/failure event.
+func (t NotificationTrigger) ShouldNotifyOn(event string) bool {
+	switch t {
+	case NotificationTriggerAll:
+		return true
+	case NotificationTriggerSuccess:
+		return event == "success"
+	case NotificationTriggerFailure:
+		return event == "failure"
+	default:
+		return false
+	}
+}
+
+// NotificationChannelSelection controls whether a server uses every channel
+// in the organization or only the ones attached to it.
+type NotificationChannelSelection string
+
+const (
+	NotificationChannelSelectionAll      NotificationChannelSelection = "all"
+	NotificationChannelSelectionSelected NotificationChannelSelection = "selected"
+)
+
+// ValidNotificationChannelSelection reports whether value is supported.
+func ValidNotificationChannelSelection(value string) bool {
+	return value == string(NotificationChannelSelectionAll) || value == string(NotificationChannelSelectionSelected)
+}
+
+// NotificationChannelType enumerates supported notification channel types.
+type NotificationChannelType string
+
+const (
+	NotificationTypeEmail          NotificationChannelType = "email"
+	NotificationTypeSlack          NotificationChannelType = "slack"
+	NotificationTypeDiscord        NotificationChannelType = "discord"
+	NotificationTypeDiscordWebhook NotificationChannelType = "discord_webhook"
+	NotificationTypeTelegram       NotificationChannelType = "telegram"
+	NotificationTypePushover       NotificationChannelType = "pushover"
+	NotificationTypeGotify         NotificationChannelType = "gotify"
+	NotificationTypePushPlus       NotificationChannelType = "pushplus"
+	NotificationTypeWebhook        NotificationChannelType = "webhook"
+)
+
+// NotificationChannelTypes lists every supported channel type in display order.
+var NotificationChannelTypes = []NotificationChannelType{
+	NotificationTypeEmail, NotificationTypeSlack, NotificationTypeDiscord, NotificationTypeDiscordWebhook,
+	NotificationTypeTelegram, NotificationTypePushover, NotificationTypeGotify, NotificationTypePushPlus,
+	NotificationTypeWebhook,
+}
+
+// ValidNotificationChannelType reports whether value is a supported type.
+func ValidNotificationChannelType(value string) bool {
+	for _, t := range NotificationChannelTypes {
+		if string(t) == value {
+			return true
+		}
+	}
+	return false
+}
+
+// Label returns the display name of the channel type.
+func (t NotificationChannelType) Label() string {
+	switch t {
+	case NotificationTypeEmail:
+		return "Email"
+	case NotificationTypeSlack:
+		return "Slack"
+	case NotificationTypeDiscord:
+		return "Discord (Bot)"
+	case NotificationTypeDiscordWebhook:
+		return "Discord (Webhook)"
+	case NotificationTypeTelegram:
+		return "Telegram"
+	case NotificationTypePushover:
+		return "Pushover"
+	case NotificationTypeGotify:
+		return "Gotify"
+	case NotificationTypePushPlus:
+		return "PushPlus"
+	case NotificationTypeWebhook:
+		return "Webhook"
+	default:
+		return string(t)
+	}
+}
+
+// SensitiveFields lists the config keys encrypted at rest and blanked in API
+// responses for a channel type, mirroring the original application.
+func (t NotificationChannelType) SensitiveFields() []string {
+	switch t {
+	case NotificationTypeSlack:
+		return []string{"webhook_url"}
+	case NotificationTypeDiscord:
+		return []string{"token"}
+	case NotificationTypeDiscordWebhook:
+		return []string{"url"}
+	case NotificationTypeTelegram:
+		return []string{"bot_token"}
+	case NotificationTypePushover:
+		return []string{"token", "user_key"}
+	case NotificationTypeGotify:
+		return []string{"token"}
+	case NotificationTypePushPlus:
+		return []string{"token"}
+	case NotificationTypeWebhook:
+		return []string{"secret"}
+	default:
+		return nil
+	}
+}
+
+// NotificationChannel is a configured delivery target in an organization.
+type NotificationChannel struct {
+	ID             string         `json:"id"`
+	OrganizationID string         `json:"organization_id"`
+	Name           string         `json:"name"`
+	Type           string         `json:"type"`
+	Config         map[string]any `json:"config"`
+	Enabled        bool           `json:"enabled"`
+	CreatedAt      string         `json:"created_at"`
+	UpdatedAt      string         `json:"updated_at"`
+}
+
 // DatabaseServer is a registered database connection.
 type DatabaseServer struct {
-	ID               string         `json:"id"`
-	OrganizationID   string         `json:"organization_id"`
-	Name             string         `json:"name"`
-	DatabaseType     string         `json:"database_type"`
-	Host             string         `json:"host"`
-	Port             int            `json:"port"`
-	Username         string         `json:"username"`
-	Password         string         `json:"-"`
-	HasPassword      bool           `json:"has_password"`
-	Description      string         `json:"description"`
-	BackupsEnabled   bool           `json:"backups_enabled"`
-	AgentID          *string        `json:"agent_id"`
-	AgentName        string         `json:"agent_name,omitempty"`
-	ExtraConfig      map[string]any `json:"extra_config"`
-	SSHHost          string         `json:"ssh_host,omitempty"`
-	SSHPort          int            `json:"ssh_port,omitempty"`
-	SSHUsername      string         `json:"ssh_username,omitempty"`
-	SSHPassword      string         `json:"-"`
-	SSHPrivateKey    string         `json:"-"`
-	HasSSHPassword   bool           `json:"has_ssh_password,omitempty"`
-	HasSSHPrivateKey bool           `json:"has_ssh_private_key,omitempty"`
-	CreatedAt        string         `json:"created_at"`
-	UpdatedAt        string         `json:"updated_at"`
+	ID                           string         `json:"id"`
+	OrganizationID               string         `json:"organization_id"`
+	Name                         string         `json:"name"`
+	DatabaseType                 string         `json:"database_type"`
+	Host                         string         `json:"host"`
+	Port                         int            `json:"port"`
+	Username                     string         `json:"username"`
+	Password                     string         `json:"-"`
+	HasPassword                  bool           `json:"has_password"`
+	Description                  string         `json:"description"`
+	BackupsEnabled               bool           `json:"backups_enabled"`
+	AgentID                      *string        `json:"agent_id"`
+	AgentName                    string         `json:"agent_name,omitempty"`
+	ExtraConfig                  map[string]any `json:"extra_config"`
+	SSHHost                      string         `json:"ssh_host,omitempty"`
+	SSHPort                      int            `json:"ssh_port,omitempty"`
+	SSHUsername                  string         `json:"ssh_username,omitempty"`
+	SSHPassword                  string         `json:"-"`
+	SSHPrivateKey                string         `json:"-"`
+	HasSSHPassword               bool           `json:"has_ssh_password,omitempty"`
+	HasSSHPrivateKey             bool           `json:"has_ssh_private_key,omitempty"`
+	NotificationTrigger          string         `json:"notification_trigger"`
+	NotificationChannelSelection string         `json:"notification_channel_selection"`
+	NotificationChannelIDs       []string       `json:"notification_channel_ids"`
+	CreatedAt                    string         `json:"created_at"`
+	UpdatedAt                    string         `json:"updated_at"`
 
 	// Computed fields for listings and details.
 	Backup         *Backup   `json:"backup,omitempty"`

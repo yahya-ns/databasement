@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { Cog, RefreshCw, Save, Timer } from '@lucide/svelte';
+  import { Bell, Cog, RefreshCw, Save, Timer } from '@lucide/svelte';
   import { api } from '../lib/api';
   import { app } from '../lib/state.svelte';
+  import Notifications from './Notifications.svelte';
   import type {
     ApplicationSettings,
     ApplicationSettingsResponse,
@@ -28,7 +29,7 @@
   let error = $state('');
   let saving = $state(false);
   let savingBackup = $state(false);
-  let activeTab = $state<'application' | 'backup'>('application');
+  let activeTab = $state<'application' | 'backup' | 'notifications'>('application');
 
   function normalizeBackupSettings(next: BackupSettings): BackupSettings {
     return {
@@ -148,6 +149,15 @@
       onclick={() => (activeTab = 'backup')}
     >
       <Timer size={15} /> Backup
+    </button>
+    <button
+      type="button"
+      role="tab"
+      class="tab gap-2 {activeTab === 'notifications' ? 'tab-active' : ''}"
+      aria-selected={activeTab === 'notifications'}
+      onclick={() => (activeTab = 'notifications')}
+    >
+      <Bell size={15} /> Notifications
     </button>
   </div>
 
@@ -414,5 +424,7 @@
         {/if}
       </form>
     </section>
+  {:else if activeTab === 'notifications'}
+    <Notifications />
   {/if}
 </div>

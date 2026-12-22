@@ -56,6 +56,7 @@ func (s *Service) ClaimAgentJob(agent *model.Agent) (*AgentClaim, error) {
 		if err != nil {
 			logs := []model.LogEntry{{Time: model.Now(), Level: "error", Message: err.Error()}}
 			_ = s.store.MarkJobFailed(job.ID, err.Error(), logs, 0)
+			s.notifyJobEvent(job, "failure", err, nil)
 			continue
 		}
 		return &AgentClaim{ID: job.ID, Kind: job.Kind, LeaseSeconds: AgentLeaseSeconds, WorkOrder: wo}, nil
@@ -132,9 +133,16 @@ func (s *Service) AckAgentJob(agent *model.Agent, jobID string, in AgentAck) err
 		if job.BackupID != nil && *job.BackupID != "" {
 			s.ApplyRetention(s.backgroundContext(), *job.BackupID)
 		}
+		s.notifyJobEvent(job, "success", nil, snap)
 		return nil
 	case model.JobKindRestore:
-		return s.store.MarkJobCompleted(job.ID, logs, in.DurationMs)
+		if err := s.store.MarkJobCompleted(job.ID, logs, in.DurationMs); err != nil {
+			return err
+		}
+		if final, findErr := s.store.FindJob(job.ID); findErr == nil && final.Status == model.JobCompleted {
+			s.notifyJobEvent(job, "success", nil, nil)
+		}
+		return nil
 	case model.JobKindDiscover:
 		return s.ackAgentDiscover(job, logs, in)
 	default:
@@ -222,7 +230,11 @@ func (s *Service) FailAgentJob(agent *model.Agent, jobID, message string, logs [
 		logs = []model.LogEntry{}
 	}
 	logs = append(logs, model.LogEntry{Time: model.Now(), Level: "error", Message: message})
-	return s.store.MarkJobFailed(job.ID, message, logs, durationMs)
+	if err := s.store.MarkJobFailed(job.ID, message, logs, durationMs); err != nil {
+		return err
+	}
+	s.notifyJobEvent(job, "failure", errors.New(message), nil)
+	return nil
 }
 
 // backgroundContext returns a short-lived context for post-completion work

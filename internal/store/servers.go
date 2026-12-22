@@ -130,7 +130,8 @@ func (s *Store) HeartbeatAgent(id, version, commit string) error {
 
 const serverSelect = `SELECT s.id, s.organization_id, s.name, s.database_type, s.host, s.port, s.username, s.password,
 	s.description, s.backups_enabled, s.agent_id, s.extra_config, s.ssh_host, s.ssh_port, s.ssh_username,
-	s.ssh_password, s.ssh_private_key, s.created_at, s.updated_at, COALESCE(a.name, '')
+	s.ssh_password, s.ssh_private_key, s.created_at, s.updated_at, COALESCE(a.name, ''),
+	s.notification_trigger, s.notification_channel_selection
 	FROM database_servers s LEFT JOIN agents a ON a.id = s.agent_id`
 
 func (s *Store) scanServer(row rowScanner) (*model.DatabaseServer, error) {
@@ -140,9 +141,17 @@ func (s *Store) scanServer(row rowScanner) (*model.DatabaseServer, error) {
 	var agentID sql.NullString
 	if err := row.Scan(&srv.ID, &srv.OrganizationID, &srv.Name, &srv.DatabaseType, &srv.Host, &srv.Port,
 		&srv.Username, &password, &srv.Description, &enabled, &agentID, &extra, &srv.SSHHost, &srv.SSHPort,
-		&srv.SSHUsername, &sshPassword, &sshKey, &srv.CreatedAt, &srv.UpdatedAt, &srv.AgentName); err != nil {
+		&srv.SSHUsername, &sshPassword, &sshKey, &srv.CreatedAt, &srv.UpdatedAt, &srv.AgentName,
+		&srv.NotificationTrigger, &srv.NotificationChannelSelection); err != nil {
 		return nil, err
 	}
+	if srv.NotificationTrigger == "" {
+		srv.NotificationTrigger = string(model.NotificationTriggerFailure)
+	}
+	if srv.NotificationChannelSelection == "" {
+		srv.NotificationChannelSelection = string(model.NotificationChannelSelectionAll)
+	}
+	srv.NotificationChannelIDs = []string{}
 	if agentID.Valid {
 		srv.AgentID = &agentID.String
 	}
@@ -200,12 +209,17 @@ func (s *Store) CreateServerWithBackup(srv *model.DatabaseServer, backup *model.
 	}
 	srv.CreatedAt, srv.UpdatedAt = now, now
 	if _, err := tx.Exec(`INSERT INTO database_servers (id, organization_id, name, database_type, host, port, username, password,
-		description, backups_enabled, agent_id, extra_config, ssh_host, ssh_port, ssh_username, ssh_password, ssh_private_key, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		description, backups_enabled, agent_id, extra_config, ssh_host, ssh_port, ssh_username, ssh_password, ssh_private_key,
+		notification_trigger, notification_channel_selection, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		srv.ID, srv.OrganizationID, srv.Name, srv.DatabaseType, srv.Host, srv.Port, srv.Username, password,
 		srv.Description, boolInt(srv.BackupsEnabled), srv.AgentID, marshalMap(srv.ExtraConfig), srv.SSHHost, srv.SSHPort,
-		srv.SSHUsername, sshPassword, sshKey, now, now); err != nil {
+		srv.SSHUsername, sshPassword, sshKey,
+		defaultTrigger(srv.NotificationTrigger), defaultSelection(srv.NotificationChannelSelection), now, now); err != nil {
 		return fmt.Errorf("insert server: %w", err)
+	}
+	if err := replaceServerChannelsTx(tx, srv.ID, srv.NotificationChannelIDs); err != nil {
+		return err
 	}
 	if err := insertBackupTx(tx, backup, srv.ID, srv.OrganizationID, volumeIDs); err != nil {
 		return err
@@ -235,15 +249,20 @@ func (s *Store) UpdateServerWithBackup(srv *model.DatabaseServer, backup *model.
 	}
 	res, err := tx.Exec(`UPDATE database_servers SET name = ?, database_type = ?, host = ?, port = ?, username = ?, password = ?,
 		description = ?, backups_enabled = ?, agent_id = ?, extra_config = ?, ssh_host = ?, ssh_port = ?, ssh_username = ?,
-		ssh_password = ?, ssh_private_key = ?, updated_at = ? WHERE id = ? AND organization_id = ?`,
+		ssh_password = ?, ssh_private_key = ?, notification_trigger = ?, notification_channel_selection = ?, updated_at = ?
+		WHERE id = ? AND organization_id = ?`,
 		srv.Name, srv.DatabaseType, srv.Host, srv.Port, srv.Username, password,
 		srv.Description, boolInt(srv.BackupsEnabled), srv.AgentID, marshalMap(srv.ExtraConfig), srv.SSHHost, srv.SSHPort,
-		srv.SSHUsername, sshPassword, sshKey, now, srv.ID, srv.OrganizationID)
+		srv.SSHUsername, sshPassword, sshKey,
+		defaultTrigger(srv.NotificationTrigger), defaultSelection(srv.NotificationChannelSelection), now, srv.ID, srv.OrganizationID)
 	if err != nil {
 		return fmt.Errorf("update server: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
+	}
+	if err := replaceServerChannelsTx(tx, srv.ID, srv.NotificationChannelIDs); err != nil {
+		return err
 	}
 	if backup != nil {
 		if backup.ID == "" {
@@ -326,8 +345,47 @@ func (s *Store) ListAllServers() ([]model.DatabaseServer, error) {
 	return out, rows.Err()
 }
 
+func defaultTrigger(value string) string {
+	if value == "" {
+		return string(model.NotificationTriggerFailure)
+	}
+	return value
+}
+
+func defaultSelection(value string) string {
+	if value == "" {
+		return string(model.NotificationChannelSelectionAll)
+	}
+	return value
+}
+
+func (s *Store) loadServerChannelIDs(srv *model.DatabaseServer) error {
+	rows, err := s.db.Query(`SELECT notification_channel_id FROM database_server_notification_channels
+		WHERE database_server_id = ? ORDER BY notification_channel_id ASC`, srv.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	srv.NotificationChannelIDs = ids
+	return nil
+}
+
 // enrichServer attaches the primary backup config, latest snapshot and counts.
 func (s *Store) enrichServer(srv *model.DatabaseServer) (*model.DatabaseServer, error) {
+	if err := s.loadServerChannelIDs(srv); err != nil {
+		return nil, err
+	}
 	backup, err := s.PrimaryBackup(srv.ID)
 	if err != nil && !IsNotFound(err) {
 		return nil, err
