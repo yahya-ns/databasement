@@ -38,7 +38,7 @@ func validateVolumeInput(orgID string, existing *model.Volume, in *volumeInput) 
 		volType = string(model.VolumeLocal)
 	}
 	switch model.VolumeType(volType) {
-	case model.VolumeLocal, model.VolumeS3, model.VolumeSFTP:
+	case model.VolumeLocal, model.VolumeS3, model.VolumeSFTP, model.VolumeGDrive:
 	default:
 		return nil, &jobs.ValidationError{Message: fmt.Sprintf("Volume type %q is not supported at the moment.", volType)}
 	}
@@ -88,6 +88,10 @@ func validateVolumeInput(orgID string, existing *model.Volume, in *volumeInput) 
 			}
 		}
 		if err := normalizeSftpConfig(cfg); err != nil {
+			return nil, err
+		}
+	case model.VolumeGDrive:
+		if err := normalizeGDriveConfig(cfg); err != nil {
 			return nil, err
 		}
 	}
@@ -421,6 +425,67 @@ func normalizeS3Config(cfg map[string]any) error {
 			cfg[key] = value
 		}
 	}
+	return nil
+}
+
+func gdriveConfigString(cfg map[string]any, key string) (string, error) {
+	raw, ok := cfg[key]
+	if !ok || raw == nil {
+		return "", nil
+	}
+	value, ok := raw.(string)
+	if !ok {
+		return "", &jobs.ValidationError{Message: fmt.Sprintf("The %s field must be a string.", key)}
+	}
+	return value, nil
+}
+
+func normalizeGDriveConfig(cfg map[string]any) error {
+	required := []struct {
+		key   string
+		label string
+		max   int
+		trim  bool
+	}{
+		{"client_id", "client_id", 255, true},
+		{"client_secret", "client_secret", 1000, true},
+		{"refresh_token", "refresh_token", 2000, true},
+	}
+	for _, field := range required {
+		value, err := gdriveConfigString(cfg, field.key)
+		if err != nil {
+			return err
+		}
+		if field.trim {
+			value = strings.TrimSpace(value)
+		}
+		if value == "" {
+			return &jobs.ValidationError{Message: fmt.Sprintf("The %s field is required.", field.label)}
+		}
+		if len(value) > field.max {
+			return &jobs.ValidationError{Message: fmt.Sprintf("The %s may not be greater than %d characters.", field.label, field.max)}
+		}
+		cfg[field.key] = value
+	}
+
+	folderID, err := gdriveConfigString(cfg, "folder_id")
+	if err != nil {
+		return err
+	}
+	folderID = strings.TrimSpace(folderID)
+	if folderID == "" {
+		delete(cfg, "folder_id")
+		return nil
+	}
+	if len(folderID) > 255 {
+		return &jobs.ValidationError{Message: "The folder_id may not be greater than 255 characters."}
+	}
+	for _, r := range folderID {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return &jobs.ValidationError{Message: "The folder_id contains invalid characters."}
+		}
+	}
+	cfg["folder_id"] = folderID
 	return nil
 }
 

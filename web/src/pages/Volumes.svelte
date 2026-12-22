@@ -12,7 +12,7 @@
   let modalOpen = $state(false);
   let editing = $state<Volume | null>(null);
   let name = $state('');
-  let volumeType = $state<'local' | 's3' | 'sftp'>('local');
+  let volumeType = $state<'local' | 's3' | 'sftp' | 'gdrive'>('local');
   let path = $state('');
   let bucket = $state('');
   let prefix = $state('');
@@ -42,6 +42,12 @@
   let sftpKeyPassphrase = $state('');
   let sftpRoot = $state('/');
   let sftpTimeout = $state('10');
+
+  // Google Drive fields
+  let gdriveClientId = $state('');
+  let gdriveClientSecret = $state('');
+  let gdriveRefreshToken = $state('');
+  let gdriveFolderId = $state('');
 
   const canManage = $derived(app.can('manage-volumes'));
 
@@ -87,6 +93,11 @@
     sftpKeyPassphrase = '';
     sftpRoot = '/';
     sftpTimeout = '10';
+    // Google Drive fields
+    gdriveClientId = '';
+    gdriveClientSecret = '';
+    gdriveRefreshToken = '';
+    gdriveFolderId = '';
   }
 
   function openCreate() {
@@ -101,7 +112,14 @@
   function openEdit(volume: Volume) {
     editing = volume;
     name = volume.name;
-    volumeType = volume.type === 's3' ? 's3' : volume.type === 'sftp' ? 'sftp' : 'local';
+    volumeType =
+      volume.type === 's3'
+        ? 's3'
+        : volume.type === 'sftp'
+          ? 'sftp'
+          : volume.type === 'gdrive'
+            ? 'gdrive'
+            : 'local';
     resetConfigFields();
     path = configString(volume, 'path');
     bucket = configString(volume, 'bucket');
@@ -132,6 +150,11 @@
     sftpKeyPassphrase = '';
     sftpRoot = configString(volume, 'root') || '/';
     sftpTimeout = configString(volume, 'timeout') || '10';
+    // Google Drive fields
+    gdriveClientId = configString(volume, 'client_id');
+    gdriveClientSecret = '';
+    gdriveRefreshToken = '';
+    gdriveFolderId = configString(volume, 'folder_id');
     formError = '';
     modalOpen = true;
   }
@@ -191,6 +214,11 @@
         config.key_passphrase = sftpKeyPassphrase;
         config.root = sftpRoot.trim();
         config.timeout = sftpTimeout.trim();
+      } else if (volumeType === 'gdrive') {
+        config.client_id = gdriveClientId.trim();
+        config.client_secret = gdriveClientSecret;
+        config.refresh_token = gdriveRefreshToken;
+        config.folder_id = gdriveFolderId.trim();
       } else {
         config.path = path.trim();
       }
@@ -281,11 +309,22 @@
       const root = configString(volume, 'root');
       return root ? `${host}:${root}` : host;
     }
+    if (volume.type === 'gdrive') {
+      return configString(volume, 'folder_id') || 'My Drive';
+    }
     return configString(volume, 'path');
   }
 
   function typeLabel(type: string): string {
-    return type === 's3' ? 'Amazon S3' : type === 'sftp' ? 'SFTP / SSH' : type === 'local' ? 'Local Storage' : type;
+    return type === 's3'
+      ? 'Amazon S3'
+      : type === 'sftp'
+        ? 'SFTP / SSH'
+        : type === 'gdrive'
+          ? 'Google Drive'
+          : type === 'local'
+            ? 'Local Storage'
+            : type;
   }
 </script>
 
@@ -435,7 +474,7 @@
 
   <div class="alert alert-info alert-soft text-sm">
     <HardDrive size={18} />
-    <span>Local storage, Amazon S3/S3-compatible, and SFTP volumes are available. Other cloud and remote connectors can be added later without changing backup configurations.</span>
+    <span>Local storage, Amazon S3/S3-compatible, SFTP and Google Drive volumes are available. Other cloud and remote connectors can be added later without changing backup configurations.</span>
   </div>
 </div>
 
@@ -456,6 +495,7 @@
         <option value="local">Local Storage</option>
         <option value="s3">Amazon S3 / S3-compatible</option>
         <option value="sftp">SFTP / SSH</option>
+        <option value="gdrive">Google Drive</option>
       </select>
     </label>
 
@@ -605,6 +645,57 @@
         <span class="label-text mb-1 block text-sm font-medium">Timeout (seconds)</span>
         <input class="input input-bordered w-full font-mono text-sm" type="number" min="1" max="300" bind:value={sftpTimeout} placeholder="10" />
         <span class="mt-1 text-xs text-base-content/60">Connection timeout in seconds (default: 10).</span>
+      </label>
+    {:else if volumeType === 'gdrive'}
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">Client ID</span>
+        <input
+          class="input input-bordered w-full font-mono text-sm"
+          type="text"
+          bind:value={gdriveClientId}
+          autocomplete="off"
+          required
+          maxlength="255"
+        />
+      </label>
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <label class="form-control w-full">
+          <span class="label-text mb-1 block text-sm font-medium">Client Secret</span>
+          <input
+            class="input input-bordered w-full font-mono text-sm"
+            type="password"
+            bind:value={gdriveClientSecret}
+            autocomplete="new-password"
+            maxlength="1000"
+            placeholder={editing ? 'Leave blank to keep the current secret' : ''}
+          />
+        </label>
+        <label class="form-control w-full">
+          <span class="label-text mb-1 block text-sm font-medium">Refresh Token</span>
+          <input
+            class="input input-bordered w-full font-mono text-sm"
+            type="password"
+            bind:value={gdriveRefreshToken}
+            autocomplete="new-password"
+            maxlength="2000"
+            placeholder={editing ? 'Leave blank to keep the current token' : ''}
+          />
+        </label>
+      </div>
+
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">Folder ID (optional)</span>
+        <input
+          class="input input-bordered w-full font-mono text-sm"
+          type="text"
+          bind:value={gdriveFolderId}
+          placeholder="1A2b3C4d5E6f7G8h9I0j"
+          maxlength="255"
+        />
+        <span class="mt-1 text-xs text-base-content/60">
+          Optional Google Drive folder ID where backups are stored (can be a shared folder). Leave blank to use your Drive root.
+        </span>
       </label>
     {/if}
 
