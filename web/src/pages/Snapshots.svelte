@@ -1,0 +1,355 @@
+<script lang="ts">
+  import {
+    Camera,
+    Download,
+    Lock,
+    LockOpen,
+    MessageSquareText,
+    RefreshCw,
+    RotateCcw,
+    Search,
+    Trash2,
+  } from '@lucide/svelte';
+  import Modal from '../components/Modal.svelte';
+  import RestoreModal from '../components/RestoreModal.svelte';
+  import { api } from '../lib/api';
+  import {
+    databaseTypeLabel,
+    formatBytes,
+    formatDate,
+    supportsRestore,
+    timeAgo,
+  } from '../lib/format';
+  import { navigate } from '../lib/router.svelte';
+  import { app } from '../lib/state.svelte';
+  import type { DatabaseServer, Snapshot } from '../lib/types';
+
+  let snapshots = $state<Snapshot[]>([]);
+  let servers = $state<DatabaseServer[]>([]);
+  let loading = $state(true);
+  let error = $state('');
+  let search = $state('');
+  let serverFilter = $state('');
+
+  let restoreTarget = $state<Snapshot | null>(null);
+  let commentTarget = $state<Snapshot | null>(null);
+  let commentDraft = $state('');
+  let savingComment = $state(false);
+  let busyId = $state('');
+
+  const canDownload = $derived(app.can('download-snapshots'));
+  const canDelete = $derived(app.can('delete-snapshots'));
+  const canRestore = $derived(app.can('operate-restores'));
+  const canComment = $derived(app.can('run-backups'));
+
+  const filtered = $derived.by(() => {
+    const term = search.trim().toLowerCase();
+    return snapshots.filter((snap) => {
+      if (serverFilter && snap.database_server_id !== serverFilter) {
+        return false;
+      }
+      if (!term) {
+        return true;
+      }
+      return [snap.database_name, snap.server_name, snap.filename, snap.comment, databaseTypeLabel(snap.database_type)].some(
+        (value) => (value ?? '').toLowerCase().includes(term)
+      );
+    });
+  });
+
+  const totalBytes = $derived(filtered.reduce((sum, snap) => sum + (snap.file_size || 0), 0));
+
+  async function load() {
+    loading = true;
+    error = '';
+    try {
+      const [snapRes, serverRes] = await Promise.all([
+        api.get<{ snapshots: Snapshot[] }>('/api/v1/snapshots?limit=200'),
+        api.get<{ servers: DatabaseServer[] }>('/api/v1/servers'),
+      ]);
+      snapshots = snapRes.snapshots ?? [];
+      servers = serverRes.servers ?? [];
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Unable to load snapshots.';
+    } finally {
+      loading = false;
+    }
+  }
+
+  $effect(() => {
+    void load();
+  });
+
+  function updateSnapshot(updated: Snapshot) {
+    snapshots = snapshots.map((snap) => (snap.id === updated.id ? updated : snap));
+  }
+
+  async function toggleLock(snap: Snapshot) {
+    busyId = snap.id;
+    try {
+      const res = await api.post<{ snapshot: Snapshot }>(`/api/v1/snapshots/${encodeURIComponent(snap.id)}/lock`, {
+        locked: !snap.locked,
+      });
+      updateSnapshot(res.snapshot);
+      app.toast(res.snapshot.locked ? 'Snapshot locked.' : 'Snapshot unlocked.');
+    } catch (err) {
+      app.notifyError(err);
+    } finally {
+      busyId = '';
+    }
+  }
+
+  async function remove(snap: Snapshot) {
+    const ok = await app.ask({
+      title: 'Delete snapshot',
+      message: `Delete snapshot "${snap.filename}" and its stored archive files? This cannot be undone.`,
+      confirmLabel: 'Delete snapshot',
+      danger: true,
+    });
+    if (!ok) {
+      return;
+    }
+    busyId = snap.id;
+    try {
+      await api.del(`/api/v1/snapshots/${encodeURIComponent(snap.id)}`);
+      snapshots = snapshots.filter((item) => item.id !== snap.id);
+      app.toast('Snapshot deleted.');
+    } catch (err) {
+      app.notifyError(err);
+    } finally {
+      busyId = '';
+    }
+  }
+
+  function openComment(snap: Snapshot) {
+    commentTarget = snap;
+    commentDraft = snap.comment ?? '';
+  }
+
+  async function saveComment(event: SubmitEvent) {
+    event.preventDefault();
+    if (!commentTarget) {
+      return;
+    }
+    savingComment = true;
+    try {
+      const res = await api.post<{ snapshot: Snapshot }>(
+        `/api/v1/snapshots/${encodeURIComponent(commentTarget.id)}/comment`,
+        { comment: commentDraft }
+      );
+      updateSnapshot(res.snapshot);
+      commentTarget = null;
+      app.toast('Comment saved.');
+    } catch (err) {
+      app.notifyError(err);
+    } finally {
+      savingComment = false;
+    }
+  }
+
+  function finishRestore() {
+    restoreTarget = null;
+    navigate('/jobs');
+  }
+</script>
+
+<div class="space-y-6">
+  <div class="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold tracking-tight">Snapshots</h1>
+      <p class="mt-1 text-sm text-base-content/60">Every backup archive stored by this organization.</p>
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
+      <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+    </button>
+  </div>
+
+  {#if error}
+    <div class="alert alert-error"><span>{error}</span></div>
+  {/if}
+
+  <div class="card border border-base-300 bg-base-100 shadow-sm">
+    <div class="card-body p-0">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300 p-4">
+        <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <label class="input input-bordered input-sm flex w-full max-w-xs items-center gap-2">
+            <Search size={15} class="text-base-content/50" />
+            <input type="search" class="grow" placeholder="Search database, server, file…" bind:value={search} />
+          </label>
+          <select class="select select-bordered select-sm w-full max-w-[14rem]" bind:value={serverFilter} aria-label="Filter by server">
+            <option value="">All servers</option>
+            {#each servers as server (server.id)}
+              <option value={server.id}>{server.name}</option>
+            {/each}
+          </select>
+        </div>
+        <div class="text-xs text-base-content/50">
+          {filtered.length} of {snapshots.length} snapshot{snapshots.length === 1 ? '' : 's'} · {formatBytes(totalBytes)}
+        </div>
+      </div>
+
+      {#if loading && snapshots.length === 0}
+        <div class="flex items-center gap-3 p-10 text-base-content/60">
+          <span class="loading loading-spinner loading-md"></span> Loading snapshots…
+        </div>
+      {:else if snapshots.length === 0}
+        <div class="flex flex-col items-center gap-3 p-12 text-center">
+          <div class="flex h-14 w-14 items-center justify-center rounded-2xl bg-base-200 text-base-content/50">
+            <Camera size={26} />
+          </div>
+          <div>
+            <h2 class="font-semibold">No snapshots yet</h2>
+            <p class="mt-1 text-sm text-base-content/60">Run a backup from a database server and its snapshot will appear here.</p>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" onclick={() => navigate('/servers')}>Go to database servers</button>
+        </div>
+      {:else if filtered.length === 0}
+        <div class="p-10 text-center text-sm text-base-content/60">No snapshots match the current filters.</div>
+      {:else}
+        <div class="overflow-x-auto">
+          <table class="table table-sm">
+            <thead>
+              <tr>
+                <th>Database</th>
+                <th>Server</th>
+                <th>Archive</th>
+                <th>Method</th>
+                <th>Created</th>
+                <th>Comment</th>
+                <th class="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each filtered as snap (snap.id)}
+                <tr class="hover">
+                  <td>
+                    <div class="font-mono text-xs break-all">{snap.database_name}</div>
+                    <div class="mt-0.5 flex items-center gap-1.5">
+                      <span class="badge badge-outline badge-xs">{databaseTypeLabel(snap.database_type)}</span>
+                      {#if snap.locked}
+                        <span class="badge badge-warning badge-xs gap-1"><Lock size={10} /> locked</span>
+                      {/if}
+                    </div>
+                  </td>
+                  <td class="text-xs">{snap.server_name || '—'}</td>
+                  <td>
+                    <div class="max-w-[16rem] truncate font-mono text-[11px]" title={snap.filename}>{snap.filename}</div>
+                    <div class="text-[11px] text-base-content/50">
+                      {formatBytes(snap.file_size)} · {snap.compression_type || 'gzip'}
+                    </div>
+                  </td>
+                  <td><span class="badge badge-ghost badge-xs">{snap.method || 'manual'}</span></td>
+                  <td class="text-xs whitespace-nowrap">
+                    <div>{formatDate(snap.created_at)}</div>
+                    <div class="text-[11px] text-base-content/50">{timeAgo(snap.created_at)}</div>
+                  </td>
+                  <td class="max-w-[12rem]">
+                    {#if snap.comment}
+                      <span class="line-clamp-2 text-xs text-base-content/70" title={snap.comment}>{snap.comment}</span>
+                    {:else}
+                      <span class="text-xs text-base-content/30">—</span>
+                    {/if}
+                  </td>
+                  <td>
+                    <div class="flex justify-end gap-1">
+                      {#if canDownload}
+                        <a
+                          class="btn btn-ghost btn-xs"
+                          href={`/api/v1/snapshots/${encodeURIComponent(snap.id)}/download`}
+                          title="Download archive"
+                          aria-label="Download archive"
+                        >
+                          <Download size={14} />
+                        </a>
+                      {/if}
+                      {#if canRestore && supportsRestore(snap.database_type)}
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-xs text-info"
+                          onclick={() => (restoreTarget = snap)}
+                          title="Restore snapshot"
+                          aria-label="Restore snapshot"
+                        >
+                          <RotateCcw size={14} />
+                        </button>
+                      {/if}
+                      {#if canComment}
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-xs"
+                          onclick={() => openComment(snap)}
+                          title="Edit comment"
+                          aria-label="Edit comment"
+                        >
+                          <MessageSquareText size={14} />
+                        </button>
+                      {/if}
+                      {#if canDelete}
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-xs {snap.locked ? 'text-warning' : ''}"
+                          onclick={() => toggleLock(snap)}
+                          disabled={busyId === snap.id}
+                          title={snap.locked ? 'Unlock snapshot' : 'Lock snapshot'}
+                          aria-label={snap.locked ? 'Unlock snapshot' : 'Lock snapshot'}
+                        >
+                          {#if snap.locked}
+                            <LockOpen size={14} />
+                          {:else}
+                            <Lock size={14} />
+                          {/if}
+                        </button>
+                        {#if !snap.locked}
+                          <button
+                            type="button"
+                            class="btn btn-ghost btn-xs text-error"
+                            onclick={() => remove(snap)}
+                            disabled={busyId === snap.id}
+                            title="Delete snapshot"
+                            aria-label="Delete snapshot"
+                          >
+                            {#if busyId === snap.id}
+                              <span class="loading loading-spinner loading-xs"></span>
+                            {:else}
+                              <Trash2 size={14} />
+                            {/if}
+                          </button>
+                        {/if}
+                      {/if}
+                    </div>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+    </div>
+  </div>
+</div>
+
+<Modal
+  open={commentTarget !== null}
+  title="Snapshot comment"
+  size="sm"
+  onclose={() => (commentTarget = null)}
+>
+  <form onsubmit={saveComment} class="space-y-4">
+    <p class="font-mono text-xs break-all text-base-content/60">{commentTarget?.filename}</p>
+    <textarea
+      class="textarea textarea-bordered min-h-24 w-full"
+      bind:value={commentDraft}
+      placeholder="Add a note about this snapshot…"
+      maxlength="1000"
+    ></textarea>
+    <div class="modal-action">
+      <button type="button" class="btn btn-ghost btn-sm" onclick={() => (commentTarget = null)} disabled={savingComment}>Cancel</button>
+      <button type="submit" class="btn btn-primary btn-sm" disabled={savingComment}>
+        {#if savingComment}<span class="loading loading-spinner loading-xs"></span>{/if}
+        Save comment
+      </button>
+    </div>
+  </form>
+</Modal>
+
+<RestoreModal snapshot={restoreTarget} {servers} onclose={() => (restoreTarget = null)} ondone={finishRestore} />

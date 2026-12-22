@@ -1,0 +1,267 @@
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"databasement/internal/model"
+)
+
+// ErrJobCancelled is returned when finishing a job that was cancelled while it
+// was running.
+var ErrJobCancelled = errors.New("job was cancelled")
+
+const snapshotSelect = `SELECT snap.id, snap.organization_id, snap.backup_job_id, snap.database_server_id, snap.backup_id,
+	snap.database_name, snap.database_type, snap.filename, snap.file_size, snap.checksum, snap.compression_type,
+	snap.method, snap.comment, snap.locked, snap.metadata, snap.triggered_by_user_id, snap.started_at, snap.created_at,
+	COALESCE(ds.name, '')
+	FROM snapshots snap LEFT JOIN database_servers ds ON ds.id = snap.database_server_id`
+
+func (s *Store) scanSnapshot(row rowScanner) (*model.Snapshot, error) {
+	snap := &model.Snapshot{}
+	var jobID, serverID, backupID sql.NullString
+	var triggeredBy sql.NullInt64
+	var locked int
+	var metadata string
+	if err := row.Scan(&snap.ID, &snap.OrganizationID, &jobID, &serverID, &backupID,
+		&snap.DatabaseName, &snap.DatabaseType, &snap.Filename, &snap.FileSize, &snap.Checksum, &snap.CompressionType,
+		&snap.Method, &snap.Comment, &locked, &metadata, &triggeredBy, &snap.StartedAt, &snap.CreatedAt,
+		&snap.ServerName); err != nil {
+		return nil, err
+	}
+	snap.BackupJobID = ptrString(jobID)
+	snap.DatabaseServerID = ptrString(serverID)
+	snap.BackupID = ptrString(backupID)
+	snap.TriggeredByUserID = ptrInt64(triggeredBy)
+	snap.Locked = locked == 1
+	snap.Metadata = map[string]any{}
+	if metadata != "" {
+		_ = json.Unmarshal([]byte(metadata), &snap.Metadata)
+	}
+	snap.Files = []model.SnapshotFile{}
+	return snap, nil
+}
+
+func (s *Store) loadSnapshotFiles(snap *model.Snapshot) error {
+	rows, err := s.db.Query(`SELECT id, snapshot_id, volume_id, volume_name, status, file_exists, error, created_at
+		FROM snapshot_files WHERE snapshot_id = ? ORDER BY created_at ASC`, snap.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	snap.Files = []model.SnapshotFile{}
+	for rows.Next() {
+		var f model.SnapshotFile
+		var volumeID sql.NullString
+		var exists int
+		if err := rows.Scan(&f.ID, &f.SnapshotID, &volumeID, &f.VolumeName, &f.Status, &exists, &f.Error, &f.CreatedAt); err != nil {
+			return err
+		}
+		f.VolumeID = ptrString(volumeID)
+		f.FileExists = exists == 1
+		snap.Files = append(snap.Files, f)
+	}
+	return rows.Err()
+}
+
+// ListSnapshots lists snapshots of an organization, newest first.
+func (s *Store) ListSnapshots(orgID, serverID, search string, limit int) ([]model.Snapshot, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	query := snapshotSelect + ` WHERE snap.organization_id = ?`
+	args := []any{orgID}
+	if serverID != "" {
+		query += ` AND snap.database_server_id = ?`
+		args = append(args, serverID)
+	}
+	if search != "" {
+		like := "%" + strings.ToLower(search) + "%"
+		query += ` AND (LOWER(snap.database_name) LIKE ? OR LOWER(snap.filename) LIKE ? OR LOWER(COALESCE(ds.name, '')) LIKE ?)`
+		args = append(args, like, like, like)
+	}
+	query += ` ORDER BY snap.created_at DESC, snap.id DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.Snapshot
+	for rows.Next() {
+		snap, err := s.scanSnapshot(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, *snap)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if err := s.loadSnapshotFiles(&out[i]); err != nil {
+			return nil, err
+		}
+	}
+	if out == nil {
+		out = []model.Snapshot{}
+	}
+	return out, nil
+}
+
+// GetSnapshot loads a snapshot scoped to an organization with its files.
+func (s *Store) GetSnapshot(orgID, id string) (*model.Snapshot, error) {
+	snap, err := s.scanSnapshot(s.db.QueryRow(snapshotSelect+` WHERE snap.id = ? AND snap.organization_id = ?`, id, orgID))
+	if err != nil {
+		return nil, err
+	}
+	if err := s.loadSnapshotFiles(snap); err != nil {
+		return nil, err
+	}
+	return snap, nil
+}
+
+// FindSnapshot loads a snapshot by id without organization scoping.
+func (s *Store) FindSnapshot(id string) (*model.Snapshot, error) {
+	snap, err := s.scanSnapshot(s.db.QueryRow(snapshotSelect+` WHERE snap.id = ?`, id))
+	if err != nil {
+		return nil, err
+	}
+	if err := s.loadSnapshotFiles(snap); err != nil {
+		return nil, err
+	}
+	return snap, nil
+}
+
+// ListSnapshotsForBackup returns all snapshots of a backup config, oldest
+// first, with files.
+func (s *Store) ListSnapshotsForBackup(backupID string) ([]model.Snapshot, error) {
+	rows, err := s.db.Query(snapshotSelect+` WHERE snap.backup_id = ? ORDER BY snap.created_at ASC, snap.id ASC`, backupID)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.Snapshot
+	for rows.Next() {
+		snap, err := s.scanSnapshot(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, *snap)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if err := s.loadSnapshotFiles(&out[i]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// CompleteBackupJob atomically inserts the snapshot and its files and marks
+// the backup job completed. If the job was cancelled in the meantime it
+// returns ErrJobCancelled without creating anything.
+func (s *Store) CompleteBackupJob(jobID string, snap *model.Snapshot, files []model.SnapshotFile, logs []model.LogEntry, durationMs int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var status string
+	if err := tx.QueryRow(`SELECT status FROM backup_jobs WHERE id = ?`, jobID).Scan(&status); err != nil {
+		return err
+	}
+	if status == model.JobCancelled {
+		return ErrJobCancelled
+	}
+
+	now := model.Now()
+	snap.ID = model.NewID()
+	snap.BackupJobID = &jobID
+	snap.CreatedAt = now
+	if snap.Metadata == nil {
+		snap.Metadata = map[string]any{}
+	}
+	meta, _ := json.Marshal(snap.Metadata)
+	if _, err := tx.Exec(`INSERT INTO snapshots (id, organization_id, backup_job_id, database_server_id, backup_id,
+		database_name, database_type, filename, file_size, checksum, compression_type, method, comment, locked,
+		metadata, triggered_by_user_id, started_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		snap.ID, snap.OrganizationID, jobID, snap.DatabaseServerID, snap.BackupID, snap.DatabaseName, snap.DatabaseType,
+		snap.Filename, snap.FileSize, snap.Checksum, snap.CompressionType, snap.Method, snap.Comment, boolInt(snap.Locked),
+		string(meta), snap.TriggeredByUserID, snap.StartedAt, now); err != nil {
+		return err
+	}
+	for i := range files {
+		f := &files[i]
+		f.ID = model.NewID()
+		f.SnapshotID = snap.ID
+		f.CreatedAt = now
+		if f.Status == "" {
+			f.Status = "completed"
+		}
+		if !f.FileExists && f.Status == "completed" {
+			f.FileExists = true
+		}
+		if _, err := tx.Exec(`INSERT INTO snapshot_files (id, snapshot_id, volume_id, volume_name, status, file_exists, error, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, f.ID, f.SnapshotID, f.VolumeID, f.VolumeName, f.Status, boolInt(f.FileExists), f.Error, now); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`UPDATE backup_jobs SET status = 'completed', error_message = '', snapshot_id = ?, filename = ?,
+		file_size = ?, checksum = ?, logs = ?, duration_ms = ?, completed_at = ?, lease_expires_at = NULL, updated_at = ?
+		WHERE id = ?`,
+		snap.ID, snap.Filename, snap.FileSize, snap.Checksum, model.LogsToJSON(logs), durationMs, now, now, jobID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// UpdateSnapshotComment updates the comment of a snapshot.
+func (s *Store) UpdateSnapshotComment(orgID, id, comment string) error {
+	res, err := s.db.Exec(`UPDATE snapshots SET comment = ? WHERE id = ? AND organization_id = ?`, comment, id, orgID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// SetSnapshotLocked toggles the lock flag of a snapshot.
+func (s *Store) SetSnapshotLocked(orgID, id string, locked bool) error {
+	res, err := s.db.Exec(`UPDATE snapshots SET locked = ? WHERE id = ? AND organization_id = ?`, boolInt(locked), id, orgID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// DeleteSnapshotRow deletes a snapshot record (files cascade) scoped to org.
+func (s *Store) DeleteSnapshotRow(orgID, id string) error {
+	res, err := s.db.Exec(`DELETE FROM snapshots WHERE id = ? AND organization_id = ?`, id, orgID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// MarkSnapshotFileMissing flips file_exists when a stored copy could not be
+// removed.
+func (s *Store) MarkSnapshotFileMissing(fileID string) error {
+	_, err := s.db.Exec(`UPDATE snapshot_files SET status = 'deleted', file_exists = 0 WHERE id = ?`, fileID)
+	return err
+}

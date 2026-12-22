@@ -1,0 +1,230 @@
+export interface Membership {
+  organization_id: string;
+  organization_name: string;
+  role: string;
+}
+
+export interface UserView {
+  id: number;
+  name: string;
+  email: string;
+  is_super_admin: boolean;
+  locale: string;
+  role: string;
+  abilities: string[];
+}
+
+export interface AuthState {
+  setup_required: boolean;
+  user: UserView | null;
+  memberships: Membership[];
+  current_organization_id: string;
+  current_organization_name: string;
+  abilities: string[];
+  version: string;
+}
+
+export interface APIToken {
+  id: string;
+  name: string;
+  last_used_at: string | null;
+  created_at: string;
+}
+
+export interface Volume {
+  id: string;
+  organization_id: string;
+  name: string;
+  type: string;
+  config: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  used_bytes: number;
+  snapshot_count: number;
+}
+
+export interface Schedule {
+  id: string;
+  organization_id: string;
+  name: string;
+  expression: string;
+  last_checked_at: string | null;
+  created_at: string;
+  updated_at: string;
+  backup_count: number;
+}
+
+export interface Backup {
+  id: string;
+  organization_id: string;
+  database_server_id: string;
+  backup_schedule_id: string | null;
+  path: string;
+  retention_policy: string;
+  retention_days: number;
+  gfs_keep_daily: number;
+  gfs_keep_weekly: number;
+  gfs_keep_monthly: number;
+  database_selection_mode: string;
+  database_names: string[];
+  database_include_pattern: string;
+  excluded_tables: string[];
+  compression_type: string;
+  compression_level: number;
+  created_at: string;
+  updated_at: string;
+  schedule?: Schedule;
+  volumes: Volume[];
+}
+
+export interface SnapshotFile {
+  id: string;
+  snapshot_id: string;
+  volume_id: string | null;
+  volume_name: string;
+  status: string;
+  file_exists: boolean;
+  error: string;
+  created_at: string;
+}
+
+export interface Snapshot {
+  id: string;
+  organization_id: string;
+  backup_job_id: string | null;
+  database_server_id: string | null;
+  backup_id: string | null;
+  database_name: string;
+  database_type: string;
+  filename: string;
+  file_size: number;
+  checksum: string;
+  compression_type: string;
+  method: string;
+  comment: string;
+  locked: boolean;
+  metadata: Record<string, unknown>;
+  triggered_by_user_id: number | null;
+  started_at: string;
+  created_at: string;
+  server_name: string;
+  files: SnapshotFile[];
+}
+
+export interface DatabaseServer {
+  id: string;
+  organization_id: string;
+  name: string;
+  database_type: string;
+  host: string;
+  port: number;
+  username: string;
+  has_password: boolean;
+  description: string;
+  backups_enabled: boolean;
+  agent_id: string | null;
+  agent_name?: string;
+  extra_config: Record<string, unknown>;
+  ssh_host?: string;
+  ssh_port?: number;
+  ssh_username?: string;
+  has_ssh_password?: boolean;
+  has_ssh_private_key?: boolean;
+  created_at: string;
+  updated_at: string;
+  backup?: Backup;
+  latest_snapshot?: Snapshot;
+  snapshot_count: number;
+  backup_count: number;
+}
+
+export interface LogEntry {
+  ts: string;
+  level: string;
+  message: string;
+  context?: Record<string, unknown>;
+}
+
+export interface Job {
+  id: string;
+  organization_id: string;
+  database_server_id: string | null;
+  backup_id: string | null;
+  snapshot_id: string;
+  kind: string;
+  status: string;
+  trigger_source: string;
+  database_name: string;
+  filename: string;
+  file_size: number;
+  checksum: string;
+  duration_ms: number;
+  error_message: string;
+  log_entries?: LogEntry[];
+  agent_id: string | null;
+  triggered_by_user_id: number | null;
+  lease_expires_at: string | null;
+  attempts: number;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  server_name: string;
+  server_type: string;
+}
+
+export interface Agent {
+  id: string;
+  organization_id: string;
+  name: string;
+  version: string;
+  commit_hash: string;
+  last_heartbeat_at: string | null;
+  created_at: string;
+  updated_at: string;
+  server_count: number;
+  status: string;
+  online: boolean;
+}
+
+export interface DashboardStats {
+  servers: number;
+  snapshots: number;
+  storage_bytes: number;
+  jobs_last_24h: number;
+  failed_jobs_last_7d: number;
+  schedules: number;
+}
+
+export interface DailyPoint {
+  date: string;
+  count: number;
+  bytes: number;
+}
+
+export interface DashboardData {
+  stats: DashboardStats;
+  chart: DailyPoint[];
+  recent_snapshots: Snapshot[];
+  recent_jobs: Job[];
+}
+
+export interface RoleInfo {
+  name: string;
+  label: string;
+  abilities: string[];
+}
+
+export interface AbilityInfo {
+  name: string;
+  label: string;
+  description: string;
+  group: string;
+}
+
+export interface TestResult {
+  success: boolean;
+  message: string;
+  details?: Record<string, string>;
+  duration_ms: number;
+}

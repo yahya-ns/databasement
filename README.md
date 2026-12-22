@@ -1,0 +1,113 @@
+# Databasement v2
+
+A lightweight rewrite of Databasement as a single Go binary: web UI, worker pool, scheduler and remote agent in one executable, backed by SQLite and an embedded Svelte 5 SPA.
+
+The original Laravel application stays at the repository root; everything for the rewrite lives in `v2/`.
+
+## Features
+
+- Database servers: MySQL, MariaDB, PostgreSQL, SQLite, Firebird, Redis/Valkey, MongoDB, Microsoft SQL Server, with optional SSH tunnels.
+- Backups with gzip/zstd compression, multiple storage volumes, cron schedules (in-process scheduler), retention policies (`days`, `gfs`, `forever`) and snapshot locking.
+- Restore from snapshots, job history with logs, live cancellation and download of snapshot archives.
+- Remote agents: the same binary runs as an agent that claims backup/restore/discover jobs and executes them where the database is reachable.
+- Organizations and roles (`admin`, `member`, `operator`, `viewer`, plus super admins), personal API tokens, session auth.
+- Fully embedded frontend (`web/dist` is compiled into the binary with `go:embed`).
+
+Only `local` storage volumes are supported at runtime at the moment. MySQL/PostgreSQL/MSSQL/MongoDB/Redis/Firebird dumps require the matching client binaries (`mysqldump`, `pg_dump`, etc.) on the machine running the job.
+
+## Requirements
+
+- Go 1.25+ (no CGO needed, SQLite is pure Go via `modernc.org/sqlite`)
+- Node.js 20+ and npm for building the frontend
+
+## Quick start
+
+```bash
+cd v2
+npm --prefix web ci      # frontend dependencies
+npm --prefix web run build
+go build -o bin/databasement ./cmd/databasement
+./bin/databasement serve
+```
+
+Or with the Makefile:
+
+```bash
+cd v2
+make install
+make build
+./bin/databasement serve
+```
+
+Open http://localhost:2226 and complete the first-run setup form (creates the first super admin and the default organization). The same binary serves the SPA, the JSON API under `/api/v1`, the embedded worker pool and the scheduler; no separate queue worker or cron process is needed.
+
+`web/dist` must exist before `go build` because it is embedded. Use `make build` / `make serve` / `make agent` to rebuild the frontend automatically.
+
+For frontend development, run `make dev-web` (Vite dev server proxies `/api` to `http://localhost:2226`) alongside `go run ./cmd/databasement serve` with the last built embed for the API.
+
+## Configuration
+
+Configuration is read from environment variables. Everything else (users, servers, volumes, schedules) is stored in SQLite.
+
+| Variable | Default | Description |
+|---|---|---|
+| `DATABASEMENT_ADDR` | `:2226` | HTTP listen address for the server |
+| `DATABASEMENT_DATA_DIR` | `data` | Directory for the SQLite database, generated app key and job temp files |
+| `DATABASEMENT_DB_PATH` | `<data dir>/databasement.db` | SQLite database file path |
+| `DATABASEMENT_APP_KEY` | generated at `<data dir>/app.key` | 32-byte secret used to encrypt stored credentials, tokens and volume secrets. Accepts 64-char hex, base64, a 32-char string, or any passphrase (hashed with SHA-256). |
+| `DATABASEMENT_WORKERS` | `2` | Number of embedded job worker goroutines (1-32) |
+| `DATABASEMENT_DEBUG` | unset | Set to `true` for debug behavior |
+| `DATABASEMENT_URL` | unset | When set, the binary starts in agent mode and needs no database |
+| `DATABASEMENT_AGENT_TOKEN` | unset | Agent token created from the Agents page |
+
+Generating the app key on first start is fine for a single host, but back up `data/app.key` together with the database: stored passwords and volume secrets cannot be decrypted without it. Set `DATABASEMENT_APP_KEY` to manage the key externally.
+
+### Agent mode
+
+Create an agent on the **Agents** page to get its token, then run the same binary on the machine that can reach the databases:
+
+```bash
+DATABASEMENT_URL=https://databasement.example.com \
+DATABASEMENT_AGENT_TOKEN=<token> \
+./bin/databasement agent
+```
+
+Running `./bin/databasement` with `DATABASEMENT_URL` set (without the `agent` subcommand) selects agent mode automatically. Agents register a heartbeat (version/commit), claim pending jobs for servers assigned to them, send lease heartbeats while running and report success/failure. Agent-backed servers have their backup/restore jobs executed by that agent.
+
+### Commands
+
+| Command | Description |
+|---|---|
+| `databasement` / `databasement serve` | Start web server, embedded workers and scheduler |
+| `databasement agent` | Start the remote agent loop |
+| `databasement version` | Print the version and build commit |
+
+Build with `-ldflags "-X main.commit=<sha>"` to stamp the commit hash reported by the API and agent heartbeat.
+
+## Development
+
+```bash
+make test        # go test ./...
+make lint        # go vet ./... + gofmt check
+make build       # build frontend + binary
+make clean
+```
+
+Tests use `httptest` against a temporary SQLite database and a temp data directory, covering auth/CSRF, the full SQLite backup/restore lifecycle, role/ability authorization, user/super-admin guards, the agent protocol, retention/scheduler helpers and the agent client.
+
+## Project layout
+
+```
+cmd/databasement/     entrypoint: serve, agent, version
+internal/
+  api/                HTTP API, session/bearer auth, agent protocol, SPA fallback
+  agent/              remote agent client loop
+  auth/               password hashing and token helpers
+  config/             environment configuration
+  cryptox/            AES-256-GCM encryption for stored secrets
+  engine/             dump/restore providers, compression, storage volumes, SSH tunnels
+  jobs/               embedded workers, scheduler, retention, agent job handling
+  model/              domain types, roles/abilities, database types
+  store/              SQLite access layer and migrations
+web/                  Svelte 5 + Vite + Tailwind/daisyUI SPA (embedded from web/dist)
+```

@@ -1,0 +1,34 @@
+@import "tailwindcss";
+@plugin "daisyui";
+
+:root {
+  color-scheme: light dark;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono,
+code,
+pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+/* Subtle scrollbars that fit both themes. */
+* {
+  scrollbar-width: thin;
+}
+
+.job-log-scroll {
+  max-height: 22rem;
+  overflow-y: auto;
+}

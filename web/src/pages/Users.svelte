@@ -1,0 +1,396 @@
+<script lang="ts">
+  import { Pencil, Plus, RefreshCw, ShieldCheck, Trash2, UserPlus, Users } from '@lucide/svelte';
+  import Modal from '../components/Modal.svelte';
+  import { api } from '../lib/api';
+  import { initials } from '../lib/format';
+  import { app } from '../lib/state.svelte';
+  import type { AbilityInfo, RoleInfo, UserView } from '../lib/types';
+
+  let users = $state<UserView[]>([]);
+  let roles = $state<RoleInfo[]>([]);
+  let abilities = $state<AbilityInfo[]>([]);
+  let loading = $state(true);
+  let error = $state('');
+
+  let modalOpen = $state(false);
+  let editing = $state<UserView | null>(null);
+  let name = $state('');
+  let email = $state('');
+  let role = $state('viewer');
+  let password = $state('');
+  let passwordConfirmation = $state('');
+  let formSuperAdmin = $state(false);
+  let formError = $state('');
+  let saving = $state(false);
+  let deletingId = $state<number | null>(null);
+
+  const canManage = $derived(app.can('manage-users'));
+  const callerIsSuper = $derived(app.user?.is_super_admin === true);
+  const abilityLabels = $derived(new Map(abilities.map((a) => [a.name, a.label])));
+  const selectedRole = $derived(roles.find((r) => r.name === role) ?? null);
+  const canSave = $derived(
+    name.trim() !== '' &&
+      email.trim() !== '' &&
+      !saving &&
+      (editing !== null || (password !== '' && password === passwordConfirmation))
+  );
+
+  async function load() {
+    loading = true;
+    error = '';
+    try {
+      const res = await api.get<{ users: UserView[]; roles: RoleInfo[]; abilities: AbilityInfo[] }>(
+        '/api/v1/users'
+      );
+      users = res.users ?? [];
+      roles = res.roles ?? [];
+      abilities = res.abilities ?? [];
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Unable to load users.';
+    } finally {
+      loading = false;
+    }
+  }
+
+  $effect(() => {
+    void load();
+  });
+
+  function roleLabel(name: string): string {
+    return roles.find((r) => r.name === name)?.label ?? name;
+  }
+
+  function openCreate() {
+    editing = null;
+    name = '';
+    email = '';
+    role = roles.find((r) => r.name === 'viewer')?.name ?? roles[0]?.name ?? 'viewer';
+    password = '';
+    passwordConfirmation = '';
+    formSuperAdmin = false;
+    formError = '';
+    modalOpen = true;
+  }
+
+  function openEdit(user: UserView) {
+    editing = user;
+    name = user.name;
+    email = user.email;
+    role = user.role || 'viewer';
+    password = '';
+    passwordConfirmation = '';
+    formSuperAdmin = user.is_super_admin;
+    formError = '';
+    modalOpen = true;
+  }
+
+  function closeModal() {
+    if (saving) {
+      return;
+    }
+    modalOpen = false;
+  }
+
+  async function save(event: SubmitEvent) {
+    event.preventDefault();
+    formError = '';
+    saving = true;
+    try {
+      const payload: Record<string, unknown> = {
+        name: name.trim(),
+        email: email.trim(),
+        role,
+        password,
+        password_confirmation: passwordConfirmation,
+      };
+      if (callerIsSuper) {
+        payload.is_super_admin = formSuperAdmin;
+      }
+      if (editing) {
+        await api.put<{ user: UserView }>(`/api/v1/users/${editing.id}`, payload);
+        app.toast('User updated.');
+      } else {
+        await api.post<{ user: UserView }>('/api/v1/users', payload);
+        app.toast('User created.');
+      }
+      modalOpen = false;
+      await load();
+      if (editing && editing.id === app.user?.id) {
+        await app.refresh();
+      }
+    } catch (err) {
+      formError = err instanceof Error ? err.message : 'Unable to save the user.';
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function remove(user: UserView) {
+    const ok = await app.ask({
+      title: 'Delete user',
+      message: `Delete "${user.name}" (${user.email})? They will lose access to every organization they belong to.`,
+      confirmLabel: 'Delete user',
+      danger: true,
+    });
+    if (!ok) {
+      return;
+    }
+    deletingId = user.id;
+    try {
+      await api.del(`/api/v1/users/${user.id}`);
+      app.toast('User deleted.');
+      await load();
+    } catch (err) {
+      app.notifyError(err);
+    } finally {
+      deletingId = null;
+    }
+  }
+</script>
+
+<div class="space-y-6">
+  <div class="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold tracking-tight">Users</h1>
+      <p class="mt-1 text-sm text-base-content/60">
+        People with access to <span class="font-medium text-base-content/80">{app.orgName || 'this organization'}</span> and their roles.
+      </p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
+        <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+      </button>
+      {#if canManage}
+        <button type="button" class="btn btn-primary btn-sm" onclick={openCreate}>
+          <Plus size={15} /> Add user
+        </button>
+      {/if}
+    </div>
+  </div>
+
+  {#if error}
+    <div class="alert alert-error"><span>{error}</span></div>
+  {/if}
+
+  <div class="card border border-base-300 bg-base-100 shadow-sm">
+    <div class="card-body p-0">
+      {#if loading && users.length === 0}
+        <div class="flex items-center gap-3 p-10 text-base-content/60">
+          <span class="loading loading-spinner loading-md"></span> Loading users…
+        </div>
+      {:else if users.length === 0}
+        <div class="flex flex-col items-center gap-3 p-12 text-center">
+          <div class="flex h-14 w-14 items-center justify-center rounded-2xl bg-base-200 text-base-content/50">
+            <Users size={26} />
+          </div>
+          <div>
+            <h2 class="font-semibold">No users found</h2>
+            <p class="mt-1 text-sm text-base-content/60">Add a user to give someone access to this organization.</p>
+          </div>
+          {#if canManage}
+            <button type="button" class="btn btn-primary btn-sm" onclick={openCreate}><Plus size={15} /> Add user</button>
+          {/if}
+        </div>
+      {:else}
+        <div class="overflow-x-auto">
+          <table class="table table-sm">
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Role</th>
+                <th>Abilities</th>
+                <th class="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each users as user (user.id)}
+                <tr class="hover">
+                  <td>
+                    <div class="flex items-center gap-3">
+                      <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-bold text-primary">
+                        {initials(user.name)}
+                      </div>
+                      <div class="min-w-0">
+                        <div class="flex items-center gap-1.5 font-semibold">
+                          <span class="truncate">{user.name}</span>
+                          {#if user.id === app.user?.id}
+                            <span class="badge badge-ghost badge-xs">You</span>
+                          {/if}
+                        </div>
+                        <div class="truncate text-xs text-base-content/60">{user.email}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <span class="badge badge-outline badge-sm capitalize">{roleLabel(user.role)}</span>
+                    {#if user.is_super_admin}
+                      <span class="badge badge-secondary badge-sm gap-1" title="Super administrator">
+                        <ShieldCheck size={11} /> Super admin
+                      </span>
+                    {/if}
+                  </td>
+                  <td>
+                    {#if user.abilities.length > 0}
+                      <span
+                        class="badge badge-ghost badge-sm cursor-help"
+                        title={user.abilities.map((a) => abilityLabels.get(a) ?? a).join(', ')}
+                      >
+                        {user.abilities.length} granted
+                      </span>
+                    {:else}
+                      <span class="text-xs text-base-content/40">View only</span>
+                    {/if}
+                  </td>
+                  <td>
+                    <div class="flex justify-end gap-1">
+                      {#if canManage}
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-xs"
+                          onclick={() => openEdit(user)}
+                          title="Edit user"
+                          aria-label="Edit user"
+                        >
+                          <Pencil size={14} />
+                        </button>
+                        {#if user.id !== app.user?.id}
+                          <button
+                            type="button"
+                            class="btn btn-ghost btn-xs text-error"
+                            onclick={() => remove(user)}
+                            disabled={deletingId === user.id}
+                            title="Delete user"
+                            aria-label="Delete user"
+                          >
+                            {#if deletingId === user.id}
+                              <span class="loading loading-spinner loading-xs"></span>
+                            {:else}
+                              <Trash2 size={14} />
+                            {/if}
+                          </button>
+                        {/if}
+                      {/if}
+                    </div>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+    </div>
+  </div>
+
+  <div class="card border border-base-300 bg-base-100 shadow-sm">
+    <div class="card-body gap-4">
+      <div class="flex items-center gap-2">
+        <UserPlus size={18} class="text-primary" />
+        <h2 class="font-semibold">Roles in this organization</h2>
+      </div>
+      <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {#each roles as info (info.name)}
+          <div class="rounded-box border border-base-300 bg-base-200/40 p-3">
+            <div class="text-sm font-semibold capitalize">{info.label}</div>
+            <div class="mt-0.5 font-mono text-[11px] text-base-content/50">{info.name}</div>
+            <div class="mt-2 flex flex-wrap gap-1">
+              {#if info.abilities.length === 0}
+                <span class="text-[11px] text-base-content/50">Read-only access</span>
+              {:else}
+                {#each info.abilities as ability (ability)}
+                  <span class="badge badge-ghost badge-xs">{abilityLabels.get(ability) ?? ability}</span>
+                {/each}
+              {/if}
+            </div>
+          </div>
+        {/each}
+      </div>
+    </div>
+  </div>
+</div>
+
+<Modal open={modalOpen} title={editing ? 'Edit user' : 'Add user'} size="md" onclose={closeModal}>
+  <form onsubmit={save} class="space-y-4">
+    {#if formError}
+      <div class="alert alert-error alert-soft text-sm"><span>{formError}</span></div>
+    {/if}
+
+    <div class="grid gap-4 sm:grid-cols-2">
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">Name</span>
+        <input class="input input-bordered w-full" type="text" bind:value={name} placeholder="Jane Doe" required maxlength="255" autocomplete="off" />
+      </label>
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">Email</span>
+        <input class="input input-bordered w-full" type="email" bind:value={email} placeholder="jane@example.com" required autocomplete="off" />
+      </label>
+    </div>
+
+    <label class="form-control w-full">
+      <span class="label-text mb-1 block text-sm font-medium">Role</span>
+      <select class="select select-bordered w-full" bind:value={role}>
+        {#each roles as info (info.name)}
+          <option value={info.name}>{info.label}</option>
+        {/each}
+      </select>
+      {#if selectedRole}
+        <div class="mt-2 flex flex-wrap gap-1">
+          {#if selectedRole.abilities.length === 0}
+            <span class="text-[11px] text-base-content/50">This role can view resources but cannot make changes.</span>
+          {:else}
+            {#each selectedRole.abilities as ability (ability)}
+              <span class="badge badge-ghost badge-xs">{abilityLabels.get(ability) ?? ability}</span>
+            {/each}
+          {/if}
+        </div>
+      {/if}
+    </label>
+
+    {#if callerIsSuper}
+      <label class="flex cursor-pointer items-start gap-3 rounded-box border border-base-300 p-3">
+        <input type="checkbox" class="checkbox checkbox-secondary checkbox-sm mt-0.5" bind:checked={formSuperAdmin} />
+        <span>
+          <span class="flex items-center gap-1.5 text-sm font-medium"><ShieldCheck size={14} /> Super administrator</span>
+          <span class="mt-0.5 block text-xs text-base-content/60">
+            Full access to every organization, global settings, roles and user management.
+          </span>
+        </span>
+      </label>
+    {/if}
+
+    <div class="grid gap-4 sm:grid-cols-2">
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">
+          {editing ? 'New password' : 'Password'}
+        </span>
+        <input
+          class="input input-bordered w-full"
+          type="password"
+          bind:value={password}
+          required={editing === null}
+          minlength="8"
+          autocomplete="new-password"
+          placeholder={editing ? 'Leave blank to keep current' : 'At least 8 characters'}
+        />
+      </label>
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">Confirm password</span>
+        <input
+          class="input input-bordered w-full"
+          type="password"
+          bind:value={passwordConfirmation}
+          required={editing === null}
+          minlength="8"
+          autocomplete="new-password"
+        />
+      </label>
+    </div>
+
+    <div class="modal-action">
+      <button type="button" class="btn btn-ghost btn-sm" onclick={closeModal} disabled={saving}>Cancel</button>
+      <button type="submit" class="btn btn-primary btn-sm" disabled={!canSave}>
+        {#if saving}<span class="loading loading-spinner loading-xs"></span>{/if}
+        {editing ? 'Save changes' : 'Create user'}
+      </button>
+    </div>
+  </form>
+</Modal>
