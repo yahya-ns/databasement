@@ -480,6 +480,23 @@ type User struct {
 	Abilities       []string     `json:"abilities,omitempty"`
 }
 
+// Invitation is a pending request for a new account in one organization.
+type Invitation struct {
+	ID              string `json:"id"`
+	OrganizationID  string `json:"organization_id"`
+	Name            string `json:"name"`
+	Email           string `json:"email"`
+	Role            string `json:"role"`
+	IsSuperAdmin    bool   `json:"is_super_admin"`
+	TokenHash       string `json:"-"`
+	ExpiresAt       string `json:"expires_at"`
+	AcceptedAt      string `json:"accepted_at"`
+	InvitedByUserID *int64 `json:"invited_by_user_id"`
+	CreatedAt       string `json:"created_at"`
+	UpdatedAt       string `json:"updated_at"`
+	Status          string `json:"status"`
+}
+
 // Agent is a remote backup runner registered in an organization.
 type Agent struct {
 	ID              string  `json:"id"`

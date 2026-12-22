@@ -23,6 +23,11 @@
   let verifyState = $state<'idle' | 'loading' | 'success' | 'error'>('idle');
   let verifyMessage = $state('');
 
+  let inviteToken = $state('');
+  let inviteUser = $state<{ name: string; email: string } | null>(null);
+  let inviteLoading = $state(false);
+  let inviteError = $state('');
+
   const mode = $derived(
     router.path === '/forgot-password'
       ? 'forgot'
@@ -30,9 +35,11 @@
         ? 'reset'
         : router.path === '/verify-email'
           ? 'verify'
-          : app.setupRequired
-            ? 'setup'
-            : 'login'
+          : router.path === '/accept-invitation'
+            ? 'invitation'
+            : app.setupRequired
+              ? 'setup'
+              : 'login'
   );
   const setupMode = $derived(mode === 'setup');
 
@@ -60,6 +67,17 @@
         verifyMessage = '';
         if (verifyToken) {
           void verifyEmail();
+        }
+      } else if (current === 'invitation') {
+        inviteToken = queryParam('token');
+        inviteUser = null;
+        inviteError = '';
+        password = '';
+        passwordConfirmation = '';
+        if (inviteToken) {
+          void loadInvitation();
+        } else {
+          inviteError = 'This invitation link is missing a token.';
         }
       }
     });
@@ -153,6 +171,45 @@
     }
   }
 
+  async function loadInvitation() {
+    inviteLoading = true;
+    inviteError = '';
+    try {
+      inviteUser = await api.get<{ name: string; email: string }>(
+        `/api/v1/auth/invitation?token=${encodeURIComponent(inviteToken)}`
+      );
+    } catch (err) {
+      inviteUser = null;
+      inviteError = err instanceof Error ? err.message : 'This invitation link is invalid or has expired.';
+    } finally {
+      inviteLoading = false;
+    }
+  }
+
+  async function submitInvitation(event: SubmitEvent) {
+    event.preventDefault();
+    error = '';
+    if (password !== passwordConfirmation) {
+      error = 'The password confirmation does not match.';
+      return;
+    }
+    submitting = true;
+    try {
+      const state = await api.post<AuthState>('/api/v1/auth/invitation', {
+        token: inviteToken,
+        password,
+        password_confirmation: passwordConfirmation,
+      });
+      app.apply(state);
+      app.toast('Welcome! Your account is ready.');
+      navigate('/', { replace: true });
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Unable to accept the invitation.';
+    } finally {
+      submitting = false;
+    }
+  }
+
   const title = $derived(
     {
       setup: 'Databasement',
@@ -160,16 +217,20 @@
       forgot: 'Forgot password',
       reset: 'Reset password',
       verify: 'Verify email',
+      invitation: 'Complete your registration',
     }[mode]
   );
   const subtitle = $derived(
-    {
-      setup: 'Create the first administrator account for this instance.',
-      login: 'Sign in to manage your database backups.',
-      forgot: 'Enter your email to receive a password reset link.',
-      reset: 'Choose a new password for your account.',
-      verify: 'Confirm your email address.',
-    }[mode]
+    mode === 'invitation' && inviteUser
+      ? `Welcome, ${inviteUser.name}! Set your password to complete your account setup.`
+      : {
+          setup: 'Create the first administrator account for this instance.',
+          login: 'Sign in to manage your database backups.',
+          forgot: 'Enter your email to receive a password reset link.',
+          reset: 'Choose a new password for your account.',
+          verify: 'Confirm your email address.',
+          invitation: 'Set your password to complete your account setup.',
+        }[mode]
   );
 </script>
 
@@ -208,6 +269,34 @@
           {:else if !verifyToken}
             <div class="alert alert-warning alert-soft text-sm"><span>This verification link is missing a token.</span></div>
             <button type="button" class="btn btn-primary w-full" onclick={() => navigate(app.authenticated ? '/' : '/login', { replace: true })}>Continue</button>
+          {/if}
+        {:else if mode === 'invitation'}
+          {#if inviteLoading}
+            <div class="flex items-center justify-center gap-3 py-4 text-sm text-base-content/70">
+              <span class="loading loading-spinner loading-sm"></span> Checking your invitation…
+            </div>
+          {:else if inviteError}
+            <div class="alert alert-error alert-soft text-sm"><span>{inviteError}</span></div>
+            <button type="button" class="btn btn-primary w-full" onclick={() => navigate('/login', { replace: true })}>Back to sign in</button>
+          {:else if inviteUser}
+            <form class="space-y-4" onsubmit={submitInvitation}>
+              <label class="form-control w-full">
+                <span class="label-text mb-1 block text-sm font-medium">Email address</span>
+                <input class="input input-bordered w-full" type="email" value={inviteUser.email} readonly disabled />
+              </label>
+              <label class="form-control w-full">
+                <span class="label-text mb-1 block text-sm font-medium">Password</span>
+                <input class="input input-bordered w-full" type="password" bind:value={password} placeholder="At least 8 characters" autocomplete="new-password" minlength="8" required />
+              </label>
+              <label class="form-control w-full">
+                <span class="label-text mb-1 block text-sm font-medium">Confirm password</span>
+                <input class="input input-bordered w-full" type="password" bind:value={passwordConfirmation} placeholder="Repeat the password" autocomplete="new-password" minlength="8" required />
+              </label>
+              <button type="submit" class="btn btn-primary mt-1 w-full" disabled={submitting}>
+                {#if submitting}<span class="loading loading-spinner loading-sm"></span>{/if}
+                Complete registration
+              </button>
+            </form>
           {/if}
         {:else if mode === 'forgot'}
           <form class="space-y-4" onsubmit={submitForgot}>

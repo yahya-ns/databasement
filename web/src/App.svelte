@@ -76,7 +76,8 @@
     router.path === '/login' ||
     router.path === '/setup' ||
     router.path === '/forgot-password' ||
-    router.path === '/reset-password';
+    router.path === '/reset-password' ||
+    router.path === '/accept-invitation';
 
   $effect(() => {
     if (app.ready && app.authenticated && isAuthPage) {

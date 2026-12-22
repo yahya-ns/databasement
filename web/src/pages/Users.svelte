@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { Pencil, Plus, RefreshCw, ShieldCheck, Trash2, UserPlus, Users } from '@lucide/svelte';
+  import { Copy, Mail, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, UserPlus, Users } from '@lucide/svelte';
   import Modal from '../components/Modal.svelte';
   import { api } from '../lib/api';
   import { initials } from '../lib/format';
   import { app } from '../lib/state.svelte';
-  import type { AbilityInfo, RoleInfo, UserView } from '../lib/types';
+  import type { AbilityInfo, InvitationView, RoleInfo, UserView } from '../lib/types';
 
   let users = $state<UserView[]>([]);
+  let invitations = $state<InvitationView[]>([]);
   let roles = $state<RoleInfo[]>([]);
   let abilities = $state<AbilityInfo[]>([]);
   let loading = $state(true);
@@ -23,28 +24,34 @@
   let formError = $state('');
   let saving = $state(false);
   let deletingId = $state<number | null>(null);
+  let invitationUrl = $state('');
+  let resendingId = $state<string | null>(null);
+  let cancellingId = $state<string | null>(null);
 
   const canManage = $derived(app.can('manage-users'));
   const callerIsSuper = $derived(app.user?.is_super_admin === true);
   const abilityLabels = $derived(new Map(abilities.map((a) => [a.name, a.label])));
   const selectedRole = $derived(roles.find((r) => r.name === role) ?? null);
+  const visibleInvitations = $derived(invitations.filter((inv) => inv.status !== 'accepted'));
   const canSave = $derived(
     name.trim() !== '' &&
       email.trim() !== '' &&
       !saving &&
-      (editing !== null || (password !== '' && password === passwordConfirmation))
+      (editing !== null ? password === '' || password === passwordConfirmation : true)
   );
 
   async function load() {
     loading = true;
     error = '';
     try {
-      const res = await api.get<{ users: UserView[]; roles: RoleInfo[]; abilities: AbilityInfo[] }>(
-        '/api/v1/users'
-      );
-      users = res.users ?? [];
-      roles = res.roles ?? [];
-      abilities = res.abilities ?? [];
+      const [usersRes, invitationsRes] = await Promise.all([
+        api.get<{ users: UserView[]; roles: RoleInfo[]; abilities: AbilityInfo[] }>('/api/v1/users'),
+        api.get<{ invitations: InvitationView[] }>('/api/v1/invitations'),
+      ]);
+      users = usersRes.users ?? [];
+      roles = usersRes.roles ?? [];
+      abilities = usersRes.abilities ?? [];
+      invitations = invitationsRes.invitations ?? [];
     } catch (err) {
       error = err instanceof Error ? err.message : 'Unable to load users.';
     } finally {
@@ -100,9 +107,11 @@
         name: name.trim(),
         email: email.trim(),
         role,
-        password,
-        password_confirmation: passwordConfirmation,
       };
+      if (editing) {
+        payload.password = password;
+        payload.password_confirmation = passwordConfirmation;
+      }
       if (callerIsSuper) {
         payload.is_super_admin = formSuperAdmin;
       }
@@ -110,8 +119,13 @@
         await api.put<{ user: UserView }>(`/api/v1/users/${editing.id}`, payload);
         app.toast('User updated.');
       } else {
-        await api.post<{ user: UserView }>('/api/v1/users', payload);
-        app.toast('User created.');
+        const res = await api.post<{ invitation_url?: string; email_sent?: boolean }>('/api/v1/users', payload);
+        invitationUrl = res.invitation_url ?? '';
+        app.toast(
+          res.email_sent === false
+            ? 'Invitation created, but the email could not be sent. Share the link manually.'
+            : 'Invitation sent.'
+        );
       }
       modalOpen = false;
       await load();
@@ -122,6 +136,53 @@
       formError = err instanceof Error ? err.message : 'Unable to save the user.';
     } finally {
       saving = false;
+    }
+  }
+
+  async function copyInviteLink() {
+    try {
+      await navigator.clipboard.writeText(invitationUrl);
+      app.toast('Invitation link copied.');
+    } catch {
+      app.toast('Unable to copy the link. Copy it manually.', 'error');
+    }
+  }
+
+  async function resendInvitation(inv: InvitationView) {
+    resendingId = inv.id;
+    try {
+      const res = await api.post<{ invitation_url?: string; email_sent?: boolean }>(
+        `/api/v1/invitations/${inv.id}/resend`
+      );
+      invitationUrl = res.invitation_url ?? '';
+      app.toast(res.email_sent === false ? 'Invitation link regenerated, but email failed.' : 'Invitation sent again.');
+      await load();
+    } catch (err) {
+      app.notifyError(err);
+    } finally {
+      resendingId = null;
+    }
+  }
+
+  async function cancelInvitation(inv: InvitationView) {
+    const ok = await app.ask({
+      title: 'Cancel invitation',
+      message: `Cancel the invitation for ${inv.email}? The link will stop working.`,
+      confirmLabel: 'Cancel invitation',
+      danger: true,
+    });
+    if (!ok) {
+      return;
+    }
+    cancellingId = inv.id;
+    try {
+      await api.del(`/api/v1/invitations/${inv.id}`);
+      app.toast('Invitation cancelled.');
+      await load();
+    } catch (err) {
+      app.notifyError(err);
+    } finally {
+      cancellingId = null;
     }
   }
 
@@ -281,6 +342,81 @@
     </div>
   </div>
 
+  {#if canManage && visibleInvitations.length > 0}
+    <div class="card border border-base-300 bg-base-100 shadow-sm">
+      <div class="card-body p-0">
+        <div class="flex items-center gap-2 border-b border-base-300 px-4 py-3">
+          <Mail size={17} class="text-primary" />
+          <h2 class="font-semibold">Pending invitations</h2>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="table table-sm">
+            <thead>
+              <tr>
+                <th>Invited user</th>
+                <th>Role</th>
+                <th>Expires</th>
+                <th class="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each visibleInvitations as inv (inv.id)}
+                <tr class="hover">
+                  <td>
+                    <div class="font-semibold">{inv.name}</div>
+                    <div class="text-xs text-base-content/60">{inv.email}</div>
+                  </td>
+                  <td>
+                    <span class="badge badge-outline badge-sm">{roleLabel(inv.role)}</span>
+                    {#if inv.is_super_admin}
+                      <span class="badge badge-secondary badge-sm">Super admin</span>
+                    {/if}
+                    {#if inv.status === 'expired'}
+                      <span class="badge badge-warning badge-sm">Expired</span>
+                    {/if}
+                  </td>
+                  <td class="text-xs text-base-content/60">{new Date(inv.expires_at).toLocaleString()}</td>
+                  <td>
+                    <div class="flex justify-end gap-1">
+                      <button
+                        type="button"
+                        class="btn btn-ghost btn-xs"
+                        onclick={() => resendInvitation(inv)}
+                        disabled={resendingId === inv.id || cancellingId === inv.id}
+                        title="Resend invitation"
+                        aria-label="Resend invitation"
+                      >
+                        {#if resendingId === inv.id}
+                          <span class="loading loading-spinner loading-xs"></span>
+                        {:else}
+                          <RefreshCw size={14} />
+                        {/if}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-ghost btn-xs text-error"
+                        onclick={() => cancelInvitation(inv)}
+                        disabled={cancellingId === inv.id || resendingId === inv.id}
+                        title="Cancel invitation"
+                        aria-label="Cancel invitation"
+                      >
+                        {#if cancellingId === inv.id}
+                          <span class="loading loading-spinner loading-xs"></span>
+                        {:else}
+                          <Trash2 size={14} />
+                        {/if}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  {/if}
+
   <div class="card border border-base-300 bg-base-100 shadow-sm">
     <div class="card-body gap-4">
       <div class="flex items-center gap-2">
@@ -357,40 +493,59 @@
       </label>
     {/if}
 
-    <div class="grid gap-4 sm:grid-cols-2">
-      <label class="form-control w-full">
-        <span class="label-text mb-1 block text-sm font-medium">
-          {editing ? 'New password' : 'Password'}
-        </span>
-        <input
-          class="input input-bordered w-full"
-          type="password"
-          bind:value={password}
-          required={editing === null}
-          minlength="8"
-          autocomplete="new-password"
-          placeholder={editing ? 'Leave blank to keep current' : 'At least 8 characters'}
-        />
-      </label>
-      <label class="form-control w-full">
-        <span class="label-text mb-1 block text-sm font-medium">Confirm password</span>
-        <input
-          class="input input-bordered w-full"
-          type="password"
-          bind:value={passwordConfirmation}
-          required={editing === null}
-          minlength="8"
-          autocomplete="new-password"
-        />
-      </label>
-    </div>
+    {#if editing}
+      <div class="grid gap-4 sm:grid-cols-2">
+        <label class="form-control w-full">
+          <span class="label-text mb-1 block text-sm font-medium">New password</span>
+          <input
+            class="input input-bordered w-full"
+            type="password"
+            bind:value={password}
+            minlength="8"
+            autocomplete="new-password"
+            placeholder="Leave blank to keep current"
+          />
+        </label>
+        <label class="form-control w-full">
+          <span class="label-text mb-1 block text-sm font-medium">Confirm password</span>
+          <input
+            class="input input-bordered w-full"
+            type="password"
+            bind:value={passwordConfirmation}
+            minlength="8"
+            autocomplete="new-password"
+          />
+        </label>
+      </div>
+    {:else}
+      <div class="rounded-box border border-base-300 bg-base-200/50 p-3 text-xs text-base-content/70">
+        An invitation email with a link to set their password will be sent. The link expires after 7 days and can be used once.
+      </div>
+    {/if}
 
     <div class="modal-action">
       <button type="button" class="btn btn-ghost btn-sm" onclick={closeModal} disabled={saving}>Cancel</button>
       <button type="submit" class="btn btn-primary btn-sm" disabled={!canSave}>
         {#if saving}<span class="loading loading-spinner loading-xs"></span>{/if}
-        {editing ? 'Save changes' : 'Create user'}
+        {editing ? 'Save changes' : 'Send invitation'}
       </button>
     </div>
   </form>
+</Modal>
+
+<Modal open={invitationUrl !== ''} title="Invitation link" size="md" onclose={() => (invitationUrl = '')}>
+  <div class="space-y-4">
+    <p class="text-sm text-base-content/70">
+      An email was sent to the invited user. You can also share this one-time link directly; it expires after 7 days.
+    </p>
+    <div class="flex gap-2">
+      <input class="input input-bordered input-sm w-full font-mono text-xs" readonly value={invitationUrl} />
+      <button type="button" class="btn btn-primary btn-sm gap-1" onclick={copyInviteLink}>
+        <Copy size={14} /> Copy
+      </button>
+    </div>
+    <div class="modal-action">
+      <button type="button" class="btn btn-ghost btn-sm" onclick={() => (invitationUrl = '')}>Close</button>
+    </div>
+  </div>
 </Modal>

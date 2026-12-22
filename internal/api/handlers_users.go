@@ -80,6 +80,11 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request, p *pri
 		writeValidation(w, "The selected role is invalid.")
 		return
 	}
+	superAdmin := p.IsSuperAdmin && in.IsSuperAdmin != nil && *in.IsSuperAdmin
+	if in.Password == "" && in.PasswordConfirmation == "" {
+		s.respondWithInvitation(w, r, p, name, email, role, superAdmin)
+		return
+	}
 	if in.Password != in.PasswordConfirmation {
 		writeValidation(w, "The password confirmation does not match.")
 		return
@@ -89,7 +94,6 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request, p *pri
 		writeValidation(w, err.Error())
 		return
 	}
-	superAdmin := p.IsSuperAdmin && in.IsSuperAdmin != nil && *in.IsSuperAdmin
 	created, err := s.deps.Store.CreateUser(name, email, hash, superAdmin, p.OrgID, role)
 	if err != nil {
 		s.writeErr(w, err)

@@ -15,6 +15,19 @@ export interface UserView {
   abilities: string[];
 }
 
+export interface InvitationView {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  is_super_admin: boolean;
+  expires_at: string;
+  accepted_at: string | null;
+  invited_by_user_id: number | null;
+  created_at: string;
+  status: 'pending' | 'expired' | 'accepted';
+}
+
 export interface AuthState {
   setup_required: boolean;
   user: UserView | null;

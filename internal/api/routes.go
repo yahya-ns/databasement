@@ -21,6 +21,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/auth/forgot-password", s.handleForgotPassword)
 	m.HandleFunc("POST /api/v1/auth/reset-password", s.handleResetPassword)
 	m.HandleFunc("POST /api/v1/auth/verify-email", s.handleVerifyEmail)
+	m.HandleFunc("GET /api/v1/auth/invitation", s.handleShowInvitation)
+	m.HandleFunc("POST /api/v1/auth/invitation", s.handleAcceptInvitation)
 	m.HandleFunc("POST /api/v1/auth/email/verification-notification", s.authed(s.handleResendVerification))
 	m.HandleFunc("PUT /api/v1/auth/profile", s.authed(s.handleProfile))
 	m.HandleFunc("PUT /api/v1/auth/password", s.authed(s.handlePassword))
@@ -91,6 +93,12 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/users", s.ability(model.AbilityManageUsers, s.handleCreateUser))
 	m.HandleFunc("PUT /api/v1/users/{id}", s.ability(model.AbilityManageUsers, s.handleUpdateUser))
 	m.HandleFunc("DELETE /api/v1/users/{id}", s.ability(model.AbilityManageUsers, s.handleDeleteUser))
+
+	// ---- Invitations ----
+	m.HandleFunc("GET /api/v1/invitations", s.authed(s.handleListInvitations))
+	m.HandleFunc("POST /api/v1/invitations", s.ability(model.AbilityManageUsers, s.handleCreateInvitation))
+	m.HandleFunc("POST /api/v1/invitations/{id}/resend", s.ability(model.AbilityManageUsers, s.handleResendInvitation))
+	m.HandleFunc("DELETE /api/v1/invitations/{id}", s.ability(model.AbilityManageUsers, s.handleDeleteInvitation))
 
 	// ---- Notification channels ----
 	m.HandleFunc("GET /api/v1/notification-channels", s.authed(s.handleListNotificationChannels))
