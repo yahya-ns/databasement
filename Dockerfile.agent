@@ -1,0 +1,44 @@
+# syntax=docker/dockerfile:1
+
+FROM golang:1.25-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN mkdir -p web/dist && : > web/dist/index.html
+ARG COMMIT=unknown
+RUN CGO_ENABLED=0 go build -trimpath \
+    -ldflags "-s -w -X main.commit=${COMMIT}" \
+    -o /out/databasement ./cmd/databasement
+
+FROM debian:bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && install -d /usr/share/postgresql-common/pgdg \
+    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+        -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        tzdata \
+        mariadb-client \
+        postgresql-client-16 \
+        postgresql-client-17 \
+        postgresql-client-18 \
+        redis-tools \
+        firebird3.0-utils \
+        p7zip-full \
+    && apt-get purge -y --auto-remove curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && /usr/lib/postgresql/16/bin/pg_dump --version \
+    && /usr/lib/postgresql/17/bin/pg_dump --version \
+    && /usr/lib/postgresql/18/bin/pg_dump --version
+
+RUN useradd --system --uid 10001 --create-home --home-dir /home/databasement databasement
+
+COPY --from=build /out/databasement /usr/local/bin/databasement
+
+USER databasement
+ENTRYPOINT ["databasement"]
+CMD ["agent"]
