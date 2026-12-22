@@ -261,9 +261,11 @@ export interface BackupSettings {
   job_backoff: number;
   verify_files: boolean;
   verify_files_cron: string;
+  post_backup_script: string | null;
+  post_restore_script: string | null;
 }
 
 export interface BackupSettingsResponse {
   settings: BackupSettings;
-  can: { manage: boolean };
+  can: { manage: boolean; manage_post_scripts: boolean };
 }

@@ -9,6 +9,7 @@ The original Laravel application stays at the repository root; everything for th
 - Database servers: MySQL, MariaDB, PostgreSQL, SQLite, Firebird, Redis/Valkey, MongoDB, Microsoft SQL Server, with optional SSH tunnels.
 - Backups with gzip/zstd compression, multiple storage volumes, cron schedules (in-process scheduler), retention policies (`days`, `gfs`, `forever`) and snapshot locking.
 - Global backup job retry, backoff and timeout settings with per-attempt logging.
+- Post-backup and post-restore hook scripts: global shell scripts run after successful jobs with context environment variables, bounded 60-second execution and output captured in job logs.
 - Restore from snapshots, job history with logs, live cancellation and download of snapshot archives.
 - Snapshot file verification: periodic scheduler check and manual trigger (`POST /api/v1/snapshots/verify` or `databasement verify-files`) that checks every stored copy on its volume and flags snapshots whose archive is missing.
 - Snapshot search and filters: `GET /api/v1/snapshots` supports `server_id`, `search` (database name, server name/host, filename, comment, snapshot id, database type, method) and `file_missing=true|false`; the Snapshots page exposes the same filters.
@@ -84,9 +85,14 @@ Snapshot file verification is configured by the `backup.verify_files` (default `
 
 Global backup job settings live in the same `settings` table and are editable from the **Configuration → Backup** tab:
 
-- `GET /api/v1/settings/backup` (any authenticated member) returns `job_tries` (default `3`), `job_timeout` (seconds, default `7200`), `job_backoff` (seconds, default `60`), `verify_files` and `verify_files_cron`, plus whether the caller may modify them.
-- `PUT /api/v1/settings/backup` (requires `manage-backup-settings`) validates and updates them (`job_tries` 1-10, `job_timeout` 60-86400, `job_backoff` 0-3600, valid cron expression).
+- `GET /api/v1/settings/backup` (any authenticated member) returns `job_tries` (default `3`), `job_timeout` (seconds, default `7200`), `job_backoff` (seconds, default `60`), `verify_files` and `verify_files_cron`, plus whether the caller may modify them. Hook scripts (`post_backup_script`, `post_restore_script`) are returned only to super admins and are `null` for everyone else.
+- `PUT /api/v1/settings/backup` (requires `manage-backup-settings`) validates and updates the job settings (`job_tries` 1-10, `job_timeout` 60-86400, `job_backoff` 0-3600, valid cron expression). The two hook script fields (max 10000 characters) are only honoured for super admins (`can.manage_post_scripts`); other callers cannot read or overwrite them.
 - A failed local backup or restore job is retried up to `job_tries` attempts with `job_backoff` seconds between attempts; each attempt is bounded by `job_timeout` and a timed-out attempt is marked as such in the job logs. Agent jobs with an expired lease are retried following the same tries and backoff.
+
+Hook scripts are global and stored in `settings` as `backup.post_backup_script` and `backup.post_restore_script`. After a successful backup or restore the configured script is saved as `post-backup-script.sh` / `post-restore-script.sh`, prefixed with `#!/bin/sh` and run with `sh` on the host executing the job (server worker or remote agent; the script is included in the agent work order). Each script has a 60-second timeout that kills its process group, its combined stdout/stderr is added to the job log (up to 64 KiB), and a non-zero exit, timeout or failure is logged as a warning without changing the job's completed status.
+
+- Backup script variables: `BACKUP_SERVER_ID`, `BACKUP_SERVER_NAME`, `BACKUP_DATABASE_NAME`, `BACKUP_DATABASE_TYPE`, `BACKUP_FILENAME`, `BACKUP_FILE_SIZE`, `BACKUP_CHECKSUM`, `BACKUP_VOLUME_NAME`.
+- Restore script variables: `RESTORE_SERVER_ID`, `RESTORE_SERVER_NAME`, `RESTORE_DATABASE_NAME`, `RESTORE_DATABASE_TYPE`, `RESTORE_SOURCE_DATABASE`, `RESTORE_SNAPSHOT_FILENAME`, `RESTORE_VOLUME_NAME`.
 
 | Variable | Default | Description |
 |---|---|---|

@@ -52,8 +52,8 @@ func (s *Store) UpdateApplicationSettings(settings model.ApplicationSettings) er
 	return s.SetSetting(model.SettingAdminerEnabled, strconv.FormatBool(settings.AdminerEnabled))
 }
 
-// BackupSettings resolves the global backup job and verification settings,
-// falling back to defaults for keys without a stored row.
+// BackupSettings resolves the global backup job, verification and hook script
+// settings, falling back to defaults for keys without a stored row.
 func (s *Store) BackupSettings() (model.BackupSettings, error) {
 	settings := model.DefaultBackupSettings()
 	intSetting := func(key string, dest *int, allowZero bool) error {
@@ -91,11 +91,21 @@ func (s *Store) BackupSettings() (model.BackupSettings, error) {
 	} else if ok && strings.TrimSpace(raw) != "" {
 		settings.VerifyFilesCron = strings.TrimSpace(raw)
 	}
+	if raw, ok, err := s.GetSetting(model.SettingPostBackupScript); err != nil {
+		return settings, err
+	} else if ok {
+		settings.PostBackupScript = raw
+	}
+	if raw, ok, err := s.GetSetting(model.SettingPostRestoreScript); err != nil {
+		return settings, err
+	} else if ok {
+		settings.PostRestoreScript = raw
+	}
 	return settings, nil
 }
 
-// UpdateBackupSettings persists the global backup job and verification
-// settings.
+// UpdateBackupSettings persists the global backup job, verification and hook
+// script settings.
 func (s *Store) UpdateBackupSettings(settings model.BackupSettings) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -109,6 +119,8 @@ func (s *Store) UpdateBackupSettings(settings model.BackupSettings) error {
 		{model.SettingJobBackoff, strconv.Itoa(settings.JobBackoff)},
 		{model.SettingVerifyFiles, strconv.FormatBool(settings.VerifyFiles)},
 		{model.SettingVerifyFilesCron, settings.VerifyFilesCron},
+		{model.SettingPostBackupScript, settings.PostBackupScript},
+		{model.SettingPostRestoreScript, settings.PostRestoreScript},
 	}
 	for _, entry := range entries {
 		if _, err := tx.Exec(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)

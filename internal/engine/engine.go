@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +24,10 @@ type Engine struct {
 	// WorkRoot is the parent directory for temporary job working directories.
 	// Defaults to os.TempDir().
 	WorkRoot string
+
+	// PostScriptTimeout bounds a post-backup or post-restore hook script.
+	// Defaults to DefaultPostScriptTimeout.
+	PostScriptTimeout time.Duration
 }
 
 // New returns an Engine using the system temp directory.
@@ -253,6 +258,20 @@ func (e *Engine) Backup(ctx context.Context, wo *WorkOrder, log Logger) (*Backup
 		return result, fmt.Errorf("upload failed for volume(s): %s", strings.Join(failures, ", "))
 	}
 	logf(log, "success", "Backup completed successfully (%s, checksum %s...)", humanSize(size), checksum[:16])
+	volumeNames := make([]string, 0, len(wo.Volumes))
+	for _, vol := range wo.Volumes {
+		volumeNames = append(volumeNames, vol.Name)
+	}
+	e.runPostScript(ctx, wo.PostBackupScript, "post-backup-script", workDir, []string{
+		"BACKUP_SERVER_ID=" + wo.Server.ID,
+		"BACKUP_SERVER_NAME=" + wo.Server.Name,
+		"BACKUP_DATABASE_NAME=" + result.DatabaseName,
+		"BACKUP_DATABASE_TYPE=" + result.DatabaseType,
+		"BACKUP_FILENAME=" + result.Filename,
+		"BACKUP_FILE_SIZE=" + strconv.FormatInt(result.FileSize, 10),
+		"BACKUP_CHECKSUM=" + result.Checksum,
+		"BACKUP_VOLUME_NAME=" + strings.Join(volumeNames, ", "),
+	}, log)
 	return result, nil
 }
 
@@ -306,6 +325,15 @@ func (e *Engine) Restore(ctx context.Context, wo *WorkOrder, log Logger) error {
 		return fmt.Errorf("restore failed: %w", err)
 	}
 	logf(log, "success", "Restore completed successfully in %s", time.Since(started).Round(time.Millisecond))
+	e.runPostScript(ctx, wo.PostRestoreScript, "post-restore-script", workDir, []string{
+		"RESTORE_SERVER_ID=" + target.ID,
+		"RESTORE_SERVER_NAME=" + target.Name,
+		"RESTORE_DATABASE_NAME=" + targetDB,
+		"RESTORE_DATABASE_TYPE=" + target.Type,
+		"RESTORE_SOURCE_DATABASE=" + wo.Snapshot.DatabaseName,
+		"RESTORE_SNAPSHOT_FILENAME=" + wo.Snapshot.Filename,
+		"RESTORE_VOLUME_NAME=" + wo.Snapshot.Volume.Name,
+	}, log)
 	return nil
 }
 

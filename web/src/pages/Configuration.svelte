@@ -19,13 +19,24 @@
     job_backoff: 60,
     verify_files: true,
     verify_files_cron: '0 5 * * *',
+    post_backup_script: '',
+    post_restore_script: '',
   });
   let canManageBackup = $state(false);
+  let canManagePostScripts = $state(false);
   let loading = $state(true);
   let error = $state('');
   let saving = $state(false);
   let savingBackup = $state(false);
   let activeTab = $state<'application' | 'backup'>('application');
+
+  function normalizeBackupSettings(next: BackupSettings): BackupSettings {
+    return {
+      ...next,
+      post_backup_script: next.post_backup_script ?? '',
+      post_restore_script: next.post_restore_script ?? '',
+    };
+  }
 
   async function load() {
     loading = true;
@@ -38,8 +49,9 @@
       environment = appRes.environment ?? [];
       settings = appRes.settings ?? { adminer_enabled: true };
       canManage = appRes.can?.manage === true;
-      backupSettings = backupRes.settings ?? backupSettings;
+      backupSettings = backupRes.settings ? normalizeBackupSettings(backupRes.settings) : backupSettings;
       canManageBackup = backupRes.can?.manage === true;
+      canManagePostScripts = backupRes.can?.manage_post_scripts === true;
     } catch (err) {
       error = err instanceof Error ? err.message : 'Unable to load configuration.';
     } finally {
@@ -81,15 +93,21 @@
     savingBackup = true;
     error = '';
     try {
-      const res = await api.put<BackupSettingsResponse>('/api/v1/settings/backup', {
+      const payload: Record<string, unknown> = {
         job_tries: Number(backupSettings.job_tries),
         job_timeout: Number(backupSettings.job_timeout),
         job_backoff: Number(backupSettings.job_backoff),
         verify_files: backupSettings.verify_files,
         verify_files_cron: backupSettings.verify_files_cron.trim(),
-      });
-      backupSettings = res.settings ?? backupSettings;
+      };
+      if (canManagePostScripts) {
+        payload.post_backup_script = backupSettings.post_backup_script ?? '';
+        payload.post_restore_script = backupSettings.post_restore_script ?? '';
+      }
+      const res = await api.put<BackupSettingsResponse>('/api/v1/settings/backup', payload);
+      backupSettings = res.settings ? normalizeBackupSettings(res.settings) : backupSettings;
       canManageBackup = res.can?.manage === true;
+      canManagePostScripts = res.can?.manage_post_scripts === true;
       app.toast('Backup configuration saved.');
     } catch (err) {
       app.notifyError(err);
@@ -328,6 +346,59 @@
             verification settings when set.
           </span>
         </label>
+
+        {#if canManagePostScripts}
+          <div class="divider my-0"></div>
+
+          <div>
+            <h2 class="font-semibold">Hook scripts</h2>
+            <p class="mt-1 text-xs text-base-content/60">
+              Run a shell script after every successful backup or restore. Each script is prefixed with
+              <code class="font-mono">#!/bin/sh</code>, runs with a 60-second timeout, and streams its output into the
+              job log. A non-zero exit code is logged as a warning without changing the job status. Only super
+              administrators can edit these scripts.
+            </p>
+          </div>
+
+          <label class="form-control w-full">
+            <span class="label-text mb-1 block text-sm font-medium">Post-backup script</span>
+            <textarea
+              class="textarea textarea-bordered min-h-32 w-full font-mono text-sm"
+              maxlength="10000"
+              placeholder="echo $BACKUP_FILENAME"
+              value={backupSettings.post_backup_script ?? ''}
+              oninput={(event) => (backupSettings.post_backup_script = event.currentTarget.value)}
+              disabled={savingBackup}
+            ></textarea>
+            <span class="mt-1 text-xs text-base-content/60">
+              Runs after the backup is uploaded to every volume. Available variables:
+              <code class="font-mono">$BACKUP_SERVER_ID</code>, <code class="font-mono">$BACKUP_SERVER_NAME</code>,
+              <code class="font-mono">$BACKUP_DATABASE_NAME</code>, <code class="font-mono">$BACKUP_DATABASE_TYPE</code>,
+              <code class="font-mono">$BACKUP_FILENAME</code>, <code class="font-mono">$BACKUP_FILE_SIZE</code>,
+              <code class="font-mono">$BACKUP_CHECKSUM</code>, <code class="font-mono">$BACKUP_VOLUME_NAME</code>.
+            </span>
+          </label>
+
+          <label class="form-control w-full">
+            <span class="label-text mb-1 block text-sm font-medium">Post-restore script</span>
+            <textarea
+              class="textarea textarea-bordered min-h-32 w-full font-mono text-sm"
+              maxlength="10000"
+              placeholder="echo $RESTORE_DATABASE_NAME"
+              value={backupSettings.post_restore_script ?? ''}
+              oninput={(event) => (backupSettings.post_restore_script = event.currentTarget.value)}
+              disabled={savingBackup}
+            ></textarea>
+            <span class="mt-1 text-xs text-base-content/60">
+              Runs after a restore completes. Available variables:
+              <code class="font-mono">$RESTORE_SERVER_ID</code>, <code class="font-mono">$RESTORE_SERVER_NAME</code>,
+              <code class="font-mono">$RESTORE_DATABASE_NAME</code>, <code class="font-mono">$RESTORE_DATABASE_TYPE</code>,
+              <code class="font-mono">$RESTORE_SOURCE_DATABASE</code>,
+              <code class="font-mono">$RESTORE_SNAPSHOT_FILENAME</code>,
+              <code class="font-mono">$RESTORE_VOLUME_NAME</code>.
+            </span>
+          </label>
+        {/if}
 
         {#if canManageBackup}
           <div class="card-actions justify-end border-t border-base-300 pt-4">

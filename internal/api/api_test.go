@@ -1149,6 +1149,11 @@ func TestAgentsProtocolAndAgentJobs(t *testing.T) {
 		}
 	}
 
+	// Hook scripts are sent inside the work order so the agent runs them.
+	agentScript := `echo "agent hook ran"`
+	st, raw, _ = e.do(admin, http.MethodPut, "/api/v1/settings/backup", backupSettingsWithScripts(agentScript, ""), xhr())
+	requireStatus(t, st, http.StatusOK, raw)
+
 	st, raw, _ = e.do(admin, http.MethodPost, "/api/v1/servers/"+srvID+"/backup", map[string]any{"backup_id": backupID}, xhr())
 	requireStatus(t, st, http.StatusCreated, raw)
 	jobID := fieldStr(fieldArr(t, decodeObj(t, raw), "jobs")[0].(map[string]any), "id")
@@ -1167,6 +1172,9 @@ func TestAgentsProtocolAndAgentJobs(t *testing.T) {
 	wo := fieldObj(t, claimed, "work_order")
 	if fieldStr(wo, "kind") != model.JobKindBackup || fieldStr(fieldObj(t, wo, "server"), "id") != srvID {
 		t.Fatalf("unexpected work order: %v", wo)
+	}
+	if fieldStr(wo, "post_backup_script") != agentScript {
+		t.Fatalf("work order missing post-backup script: %v", wo)
 	}
 	if len(fieldArr(t, wo, "volumes")) != 1 {
 		t.Fatalf("work order should include the volume: %v", wo)

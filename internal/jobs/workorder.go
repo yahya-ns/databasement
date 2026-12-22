@@ -155,14 +155,19 @@ func (s *Service) BuildBackupWorkOrder(job *model.Job) (*engine.WorkOrder, error
 	if dbName == "" {
 		dbName = model.AllDatabasesName
 	}
+	settings, err := s.store.BackupSettings()
+	if err != nil {
+		return nil, fmt.Errorf("load backup settings: %w", err)
+	}
 	return &engine.WorkOrder{
-		JobID:        job.ID,
-		Kind:         model.JobKindBackup,
-		DatabaseName: dbName,
-		Server:       ServerConfig(srv),
-		Backup:       BackupConfig(backup),
-		Volumes:      volumeConfigs(backup.Volumes),
-		BackupID:     backup.ID,
+		JobID:            job.ID,
+		Kind:             model.JobKindBackup,
+		DatabaseName:     dbName,
+		Server:           ServerConfig(srv),
+		Backup:           BackupConfig(backup),
+		Volumes:          volumeConfigs(backup.Volumes),
+		BackupID:         backup.ID,
+		PostBackupScript: settings.PostBackupScript,
 	}, nil
 }
 
@@ -233,6 +238,10 @@ func (s *Service) BuildRestoreWorkOrder(job *model.Job) (*engine.WorkOrder, erro
 		Volume:          VolumeConfig(vol),
 	}
 	targetCfg := ServerConfig(target)
+	settings, err := s.store.BackupSettings()
+	if err != nil {
+		return nil, fmt.Errorf("load backup settings: %w", err)
+	}
 	return &engine.WorkOrder{
 		JobID:              job.ID,
 		Kind:               model.JobKindRestore,
@@ -242,6 +251,7 @@ func (s *Service) BuildRestoreWorkOrder(job *model.Job) (*engine.WorkOrder, erro
 		TargetServer:       &targetCfg,
 		Snapshot:           ref,
 		BackupID:           "",
+		PostRestoreScript:  settings.PostRestoreScript,
 	}, nil
 }
 

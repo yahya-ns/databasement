@@ -373,6 +373,8 @@ const (
 	SettingVerifyFiles        = "backup.verify_files"
 	SettingVerifyFilesCron    = "backup.verify_files_cron"
 	SettingVerifyFilesLastRun = "backup.verify_files_last_run"
+	SettingPostBackupScript   = "backup.post_backup_script"
+	SettingPostRestoreScript  = "backup.post_restore_script"
 )
 
 // DefaultVerifyFilesCron is the schedule used when backup.verify_files_cron is
@@ -393,25 +395,34 @@ const (
 	MaxJobBackoffSeconds     = 3600
 )
 
-// BackupSettings are the global job and verification settings editable from
-// the Backup tab of the Configuration screen.
+// BackupSettings are the global job, verification and hook script settings
+// editable from the Configuration screen. Hook scripts are global and only
+// editable by super admins because they run as shell on the host.
 type BackupSettings struct {
-	JobTries        int    `json:"job_tries"`
-	JobTimeout      int    `json:"job_timeout"`
-	JobBackoff      int    `json:"job_backoff"`
-	VerifyFiles     bool   `json:"verify_files"`
-	VerifyFilesCron string `json:"verify_files_cron"`
+	JobTries          int    `json:"job_tries"`
+	JobTimeout        int    `json:"job_timeout"`
+	JobBackoff        int    `json:"job_backoff"`
+	VerifyFiles       bool   `json:"verify_files"`
+	VerifyFilesCron   string `json:"verify_files_cron"`
+	PostBackupScript  string `json:"post_backup_script"`
+	PostRestoreScript string `json:"post_restore_script"`
 }
+
+// MaxPostScriptLength is the maximum accepted length of a hook script,
+// mirroring the original application's validation rule.
+const MaxPostScriptLength = 10000
 
 // DefaultBackupSettings returns the defaults used for settings without a
 // stored row, mirroring the original application's defaults.
 func DefaultBackupSettings() BackupSettings {
 	return BackupSettings{
-		JobTries:        DefaultJobTries,
-		JobTimeout:      DefaultJobTimeoutSeconds,
-		JobBackoff:      DefaultJobBackoffSeconds,
-		VerifyFiles:     true,
-		VerifyFilesCron: DefaultVerifyFilesCron,
+		JobTries:          DefaultJobTries,
+		JobTimeout:        DefaultJobTimeoutSeconds,
+		JobBackoff:        DefaultJobBackoffSeconds,
+		VerifyFiles:       true,
+		VerifyFilesCron:   DefaultVerifyFilesCron,
+		PostBackupScript:  "",
+		PostRestoreScript: "",
 	}
 }
 

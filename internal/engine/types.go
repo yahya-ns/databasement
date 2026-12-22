@@ -148,6 +148,8 @@ type WorkOrder struct {
 	Snapshot           *SnapshotRef   `json:"snapshot,omitempty"`
 	TargetDatabaseName string         `json:"target_database_name,omitempty"`
 	TargetServer       *ServerConfig  `json:"target_server,omitempty"`
+	PostBackupScript   string         `json:"post_backup_script,omitempty"`
+	PostRestoreScript  string         `json:"post_restore_script,omitempty"`
 }
 
 // VolumeTransfer records the upload result for one volume.
