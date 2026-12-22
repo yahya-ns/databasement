@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"databasement/internal/engine"
+	"databasement/internal/mail"
 	"databasement/internal/model"
 	"databasement/internal/store"
 )
@@ -35,6 +36,9 @@ type Service struct {
 	// ChannelSenders maps a notification channel type to its delivery
 	// implementation. A missing sender logs a warning and never fails a job.
 	ChannelSenders map[string]ChannelSender
+
+	// MailConfig is the global SMTP configuration used by email channels.
+	MailConfig mail.Config
 
 	// execLocalHook is a test hook overriding executeLocal. Nil in production.
 	execLocalHook func(ctx context.Context, job *model.Job, logs *logBuffer, started time.Time) (bool, error)
@@ -75,7 +79,7 @@ func New(st *store.Store, eng *engine.Engine, logger *log.Logger, workers int) *
 	if eng == nil {
 		eng = engine.New()
 	}
-	return &Service{
+	svc := &Service{
 		store:                st,
 		engine:               eng,
 		logger:               logger,
@@ -86,8 +90,9 @@ func New(st *store.Store, eng *engine.Engine, logger *log.Logger, workers int) *
 		now:                  time.Now,
 		wake:                 make(chan struct{}, 1),
 		running:              map[string]context.CancelFunc{},
-		ChannelSenders:       map[string]ChannelSender{},
 	}
+	svc.ChannelSenders = defaultChannelSenders(svc)
+	return svc
 }
 
 // Start launches the workers, scheduler and housekeeping loops. It returns

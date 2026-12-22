@@ -13,6 +13,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
+
+	"databasement/internal/mail"
 )
 
 const (
@@ -34,6 +37,7 @@ type Config struct {
 	AgentURL            string
 	AgentToken          string
 	BackupEncryptionKey string
+	Mail                mail.Config
 }
 
 // Load reads configuration from the environment. When DATABASEMENT_URL is
@@ -65,8 +69,35 @@ func Load() (*Config, error) {
 		AgentToken:          os.Getenv("DATABASEMENT_AGENT_TOKEN"),
 		BackupEncryptionKey: os.Getenv("DATABASEMENT_BACKUP_ENCRYPTION_KEY"),
 	}
+	cfg.Mail = loadMailConfig()
 	cfg.AgentMode = cfg.AgentURL != ""
 	return cfg, nil
+}
+
+func loadMailConfig() mail.Config {
+	port := 2525
+	if raw := os.Getenv("DATABASEMENT_MAIL_PORT"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			port = n
+		}
+	}
+	timeout := 10 * time.Second
+	if raw := os.Getenv("DATABASEMENT_MAIL_TIMEOUT"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			timeout = time.Duration(n) * time.Second
+		}
+	}
+	return mail.Config{
+		URL:         os.Getenv("DATABASEMENT_MAIL_URL"),
+		Host:        envOr("DATABASEMENT_MAIL_HOST", "127.0.0.1"),
+		Port:        port,
+		Username:    os.Getenv("DATABASEMENT_MAIL_USERNAME"),
+		Password:    os.Getenv("DATABASEMENT_MAIL_PASSWORD"),
+		Scheme:      envOr("DATABASEMENT_MAIL_SCHEME", "smtp"),
+		FromAddress: envOr("DATABASEMENT_MAIL_FROM_ADDRESS", "databasement@localhost"),
+		FromName:    envOr("DATABASEMENT_MAIL_FROM_NAME", "Databasement"),
+		Timeout:     timeout,
+	}
 }
 
 // ResolveBackupEncryptionKey returns the 7-Zip password for encrypted backups.

@@ -2,7 +2,12 @@ package api
 
 import (
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
+	"net/mail"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"databasement/internal/jobs"
@@ -126,7 +131,176 @@ func buildNotificationChannel(orgID string, existing *model.NotificationChannel,
 		channel.ID = existing.ID
 		channel.CreatedAt = existing.CreatedAt
 	}
+	if err := validateNotificationConfig(channelType, channel.Config); err != nil {
+		return nil, err
+	}
 	return channel, nil
+}
+
+func notificationConfigString(cfg map[string]any, field string) string {
+	switch v := cfg[field].(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case float64:
+		if v == float64(int64(v)) {
+			return strconv.FormatInt(int64(v), 10)
+		}
+	case int:
+		return strconv.Itoa(v)
+	}
+	return ""
+}
+
+func requireNotificationField(cfg map[string]any, field string, max int) (string, error) {
+	value := notificationConfigString(cfg, field)
+	if value == "" {
+		return "", &jobs.ValidationError{Message: fmt.Sprintf("The config.%s field is required.", field)}
+	}
+	if len(value) > max {
+		return "", &jobs.ValidationError{Message: fmt.Sprintf("The config.%s may not be greater than %d characters.", field, max)}
+	}
+	return value, nil
+}
+
+func optionalNotificationField(cfg map[string]any, field string, max int) (string, error) {
+	value := notificationConfigString(cfg, field)
+	if len(value) > max {
+		return "", &jobs.ValidationError{Message: fmt.Sprintf("The config.%s may not be greater than %d characters.", field, max)}
+	}
+	return value, nil
+}
+
+func validateNotificationURL(field, value string) error {
+	if value == "" {
+		return &jobs.ValidationError{Message: fmt.Sprintf("The config.%s field is required.", field)}
+	}
+	if len(value) > 500 {
+		return &jobs.ValidationError{Message: fmt.Sprintf("The config.%s may not be greater than 500 characters.", field)}
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme == "" || u.Host == "" || strings.Contains(u.Host, "%") {
+		return &jobs.ValidationError{Message: fmt.Sprintf("The config.%s must be a valid URL including a scheme and host.", field)}
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return &jobs.ValidationError{Message: fmt.Sprintf("The config.%s must use the http or https scheme.", field)}
+	}
+	host := strings.Trim(u.Hostname(), "[]")
+	addresses := []net.IP{}
+	if ip := net.ParseIP(host); ip != nil {
+		addresses = append(addresses, ip)
+	} else if resolved, err := net.LookupIP(host); err == nil {
+		addresses = append(addresses, resolved...)
+	}
+	for _, ip := range addresses {
+		if isNotificationMetadataAddress(ip) {
+			return &jobs.ValidationError{Message: fmt.Sprintf("The config.%s must not resolve to a link-local or instance metadata address.", field)}
+		}
+	}
+	return nil
+}
+
+func isNotificationMetadataAddress(ip net.IP) bool {
+	if v4 := ip.To4(); v4 != nil {
+		return v4.IsLinkLocalUnicast() || v4.Equal(net.IPv4(100, 100, 100, 200))
+	}
+	return ip.IsLinkLocalUnicast() || ip.Equal(net.ParseIP("fd00:ec2::254"))
+}
+
+func validateNotificationConfig(channelType string, cfg map[string]any) error {
+	var err error
+	var value string
+	switch model.NotificationChannelType(channelType) {
+	case model.NotificationTypeEmail:
+		value, err = requireNotificationField(cfg, "to", 1000)
+		if err != nil {
+			return err
+		}
+		emails := []string{}
+		for _, part := range strings.Split(value, ",") {
+			if email := strings.TrimSpace(part); email != "" {
+				emails = append(emails, email)
+			}
+		}
+		if len(emails) == 0 {
+			return &jobs.ValidationError{Message: "At least one email address is required."}
+		}
+		for _, email := range emails {
+			if _, parseErr := mail.ParseAddress(email); parseErr != nil {
+				return &jobs.ValidationError{Message: fmt.Sprintf("%s is not a valid email address.", email)}
+			}
+		}
+	case model.NotificationTypeSlack:
+		if value, err = requireNotificationField(cfg, "webhook_url", 500); err != nil {
+			return err
+		}
+		return validateNotificationURL("webhook_url", value)
+	case model.NotificationTypeDiscord:
+		if _, err = requireNotificationField(cfg, "token", 500); err != nil {
+			return err
+		}
+		if _, err = requireNotificationField(cfg, "channel_id", 100); err != nil {
+			return err
+		}
+	case model.NotificationTypeDiscordWebhook:
+		if value, err = requireNotificationField(cfg, "url", 500); err != nil {
+			return err
+		}
+		return validateNotificationURL("url", value)
+	case model.NotificationTypeTelegram:
+		if _, err = requireNotificationField(cfg, "bot_token", 500); err != nil {
+			return err
+		}
+		if _, err = requireNotificationField(cfg, "chat_id", 100); err != nil {
+			return err
+		}
+		if raw := notificationConfigString(cfg, "topic_id"); raw != "" {
+			if n, convErr := strconv.Atoi(raw); convErr != nil || n < 1 {
+				return &jobs.ValidationError{Message: "The config.topic_id must be an integer greater than or equal to 1."}
+			}
+		}
+	case model.NotificationTypePushover:
+		if _, err = requireNotificationField(cfg, "token", 500); err != nil {
+			return err
+		}
+		if _, err = requireNotificationField(cfg, "user_key", 500); err != nil {
+			return err
+		}
+	case model.NotificationTypeGotify:
+		if value, err = requireNotificationField(cfg, "url", 500); err != nil {
+			return err
+		}
+		if _, err = requireNotificationField(cfg, "token", 500); err != nil {
+			return err
+		}
+		return validateNotificationURL("url", value)
+	case model.NotificationTypePushPlus:
+		if _, err = requireNotificationField(cfg, "token", 500); err != nil {
+			return err
+		}
+		if value, err = optionalNotificationField(cfg, "channel", 50); err != nil {
+			return err
+		}
+		if value != "" {
+			for _, r := range value {
+				if !(r == '_' || r == '-' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
+					return &jobs.ValidationError{Message: "The config.channel may only contain letters, numbers, dashes and underscores."}
+				}
+			}
+		}
+		if _, err = optionalNotificationField(cfg, "topic", 100); err != nil {
+			return err
+		}
+	case model.NotificationTypeWebhook:
+		if value, err = requireNotificationField(cfg, "url", 500); err != nil {
+			return err
+		}
+		if _, err = optionalNotificationField(cfg, "secret", 500); err != nil {
+			return err
+		}
+		return validateNotificationURL("url", value)
+	}
+	return nil
 }
 
 func isNotificationSensitiveField(channelType, key string) bool {

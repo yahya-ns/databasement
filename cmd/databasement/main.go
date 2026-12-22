@@ -176,6 +176,7 @@ func runServer(ctx context.Context, cfg *config.Config, logger *log.Logger) erro
 	}
 
 	jobSvc := jobs.New(st, eng, logger, cfg.Workers)
+	jobSvc.MailConfig = cfg.Mail
 	jobSvc.Start(ctx)
 
 	webFS := fs.FS(web.FS())
