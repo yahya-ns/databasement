@@ -83,6 +83,8 @@ func (s *Server) routes() {
 	// ---- Settings ----
 	m.HandleFunc("GET /api/v1/settings/application", s.authed(s.handleGetApplicationSettings))
 	m.HandleFunc("PUT /api/v1/settings/application", s.superAdmin(s.handleUpdateApplicationSettings))
+	m.HandleFunc("GET /api/v1/settings/backup", s.authed(s.handleGetBackupSettings))
+	m.HandleFunc("PUT /api/v1/settings/backup", s.ability(model.AbilityManageBackupSettings, s.handleUpdateBackupSettings))
 
 	// ---- Agent protocol (agent bearer token) ----
 	m.HandleFunc("POST /api/v1/agent/heartbeat", s.handleAgentHeartbeat)

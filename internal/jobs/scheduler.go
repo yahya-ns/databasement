@@ -119,7 +119,8 @@ func (s *Service) RunHousekeeping(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	if n, err := s.store.RequeueExpiredAgentJobs(3); err != nil {
+	policy := s.jobPolicy()
+	if n, err := s.store.RequeueExpiredAgentJobs(policy.tries, policy.backoff); err != nil {
 		s.logger.Printf("housekeeping: requeue expired agent jobs: %v", err)
 	} else if n > 0 {
 		s.logger.Printf("housekeeping: requeued or failed %d agent job(s) with expired leases", n)

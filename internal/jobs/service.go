@@ -32,6 +32,9 @@ type Service struct {
 
 	now func() time.Time
 
+	// execLocalHook is a test hook overriding executeLocal. Nil in production.
+	execLocalHook func(ctx context.Context, job *model.Job, logs *logBuffer, started time.Time) (bool, error)
+
 	wake chan struct{}
 
 	mu      sync.Mutex
@@ -168,8 +171,44 @@ func (s *Service) workerLoop(ctx context.Context) {
 	}
 }
 
+// jobPolicy is the effective retry/timeout configuration for one attempt.
+type jobPolicy struct {
+	tries   int
+	timeout time.Duration
+	backoff time.Duration
+}
+
+// jobPolicy resolves the global backup job settings, falling back to the
+// defaults when the store has no usable value.
+func (s *Service) jobPolicy() jobPolicy {
+	settings, err := s.store.BackupSettings()
+	if err != nil {
+		s.logger.Printf("jobs: load backup settings: %v", err)
+		settings = model.DefaultBackupSettings()
+	}
+	policy := jobPolicy{
+		tries:   settings.JobTries,
+		timeout: time.Duration(settings.JobTimeout) * time.Second,
+		backoff: time.Duration(settings.JobBackoff) * time.Second,
+	}
+	if policy.tries < 1 {
+		policy.tries = model.DefaultJobTries
+	}
+	if policy.timeout <= 0 {
+		policy.timeout = time.Duration(model.DefaultJobTimeoutSeconds) * time.Second
+	}
+	if policy.backoff < 0 {
+		policy.backoff = 0
+	}
+	return policy
+}
+
 func (s *Service) runLocalJob(parent context.Context, job *model.Job) {
+	policy := s.jobPolicy()
 	ctx, cancel := context.WithCancel(parent)
+	if policy.timeout > 0 {
+		ctx, cancel = context.WithTimeout(parent, policy.timeout)
+	}
 	s.mu.Lock()
 	s.running[job.ID] = cancel
 	s.mu.Unlock()
@@ -180,14 +219,35 @@ func (s *Service) runLocalJob(parent context.Context, job *model.Job) {
 		cancel()
 	}()
 
-	logs := &logBuffer{store: s.store, jobID: job.ID}
+	logs := &logBuffer{store: s.store, jobID: job.ID, entries: model.LogsFromJSON(job.Logs)}
 	started := time.Now()
-	completed, err := s.executeLocal(ctx, job, logs, started)
+	exec := s.executeLocal
+	if s.execLocalHook != nil {
+		exec = s.execLocalHook
+	}
+	completed, err := exec(ctx, job, logs, started)
 	duration := time.Since(started).Milliseconds()
 	if err != nil {
+		cancelled := errors.Is(ctx.Err(), context.Canceled)
+		timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
 		summary := err.Error()
-		if errors.Is(ctx.Err(), context.Canceled) {
+		switch {
+		case cancelled:
 			summary = "Job cancelled: " + summary
+		case timedOut:
+			summary = fmt.Sprintf("Job timed out after %s: %s", policy.timeout, summary)
+		}
+		if !cancelled && job.Attempts < policy.tries {
+			logs.Log("warning", fmt.Sprintf("Attempt %d of %d failed: %s. Retrying in %s.",
+				job.Attempts, policy.tries, summary, policy.backoff))
+			nextAttemptAt := time.Now().UTC().Add(policy.backoff).Format(model.TimeFormat)
+			requeued, requeueErr := s.store.RequeueJobForRetry(job.ID, nextAttemptAt, summary, logs.Snapshot(), duration)
+			if requeueErr != nil {
+				s.logger.Printf("jobs: requeue job %s for retry: %v", job.ID, requeueErr)
+			} else if requeued {
+				s.logger.Printf("jobs: job %s attempt %d/%d failed, retrying in %s", job.ID, job.Attempts, policy.tries, policy.backoff)
+				return
+			}
 		}
 		logs.Log("error", summary)
 		_ = logs.Flush()

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"strconv"
+	"strings"
 
 	"databasement/internal/model"
 )
@@ -49,4 +50,72 @@ func (s *Store) ApplicationSettings() (model.ApplicationSettings, error) {
 // UpdateApplicationSettings persists the runtime application settings.
 func (s *Store) UpdateApplicationSettings(settings model.ApplicationSettings) error {
 	return s.SetSetting(model.SettingAdminerEnabled, strconv.FormatBool(settings.AdminerEnabled))
+}
+
+// BackupSettings resolves the global backup job and verification settings,
+// falling back to defaults for keys without a stored row.
+func (s *Store) BackupSettings() (model.BackupSettings, error) {
+	settings := model.DefaultBackupSettings()
+	intSetting := func(key string, dest *int, allowZero bool) error {
+		raw, ok, err := s.GetSetting(key)
+		if err != nil || !ok {
+			return err
+		}
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			return nil
+		}
+		if parsed > 0 || (allowZero && parsed == 0) {
+			*dest = parsed
+		}
+		return nil
+	}
+	if err := intSetting(model.SettingJobTries, &settings.JobTries, false); err != nil {
+		return settings, err
+	}
+	if err := intSetting(model.SettingJobTimeout, &settings.JobTimeout, false); err != nil {
+		return settings, err
+	}
+	if err := intSetting(model.SettingJobBackoff, &settings.JobBackoff, true); err != nil {
+		return settings, err
+	}
+	if raw, ok, err := s.GetSetting(model.SettingVerifyFiles); err != nil {
+		return settings, err
+	} else if ok {
+		if parsed, err := strconv.ParseBool(raw); err == nil {
+			settings.VerifyFiles = parsed
+		}
+	}
+	if raw, ok, err := s.GetSetting(model.SettingVerifyFilesCron); err != nil {
+		return settings, err
+	} else if ok && strings.TrimSpace(raw) != "" {
+		settings.VerifyFilesCron = strings.TrimSpace(raw)
+	}
+	return settings, nil
+}
+
+// UpdateBackupSettings persists the global backup job and verification
+// settings.
+func (s *Store) UpdateBackupSettings(settings model.BackupSettings) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := model.Now()
+	entries := []struct{ key, value string }{
+		{model.SettingJobTries, strconv.Itoa(settings.JobTries)},
+		{model.SettingJobTimeout, strconv.Itoa(settings.JobTimeout)},
+		{model.SettingJobBackoff, strconv.Itoa(settings.JobBackoff)},
+		{model.SettingVerifyFiles, strconv.FormatBool(settings.VerifyFiles)},
+		{model.SettingVerifyFilesCron, settings.VerifyFilesCron},
+	}
+	for _, entry := range entries {
+		if _, err := tx.Exec(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+			entry.key, entry.value, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

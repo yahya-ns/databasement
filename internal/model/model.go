@@ -367,6 +367,9 @@ func AbilitiesFor(role string, superAdmin bool) []string {
 // Setting keys stored in the global settings table.
 const (
 	SettingAdminerEnabled     = "app.adminer_enabled"
+	SettingJobTries           = "backup.job_tries"
+	SettingJobTimeout         = "backup.job_timeout"
+	SettingJobBackoff         = "backup.job_backoff"
 	SettingVerifyFiles        = "backup.verify_files"
 	SettingVerifyFilesCron    = "backup.verify_files_cron"
 	SettingVerifyFilesLastRun = "backup.verify_files_last_run"
@@ -375,6 +378,42 @@ const (
 // DefaultVerifyFilesCron is the schedule used when backup.verify_files_cron is
 // not configured: daily at 05:00, matching the original application.
 const DefaultVerifyFilesCron = "0 5 * * *"
+
+// Defaults and accepted ranges for the global backup job settings, mirroring
+// the original application.
+const (
+	DefaultJobTries          = 3
+	DefaultJobTimeoutSeconds = 7200
+	DefaultJobBackoffSeconds = 60
+	MinJobTries              = 1
+	MaxJobTries              = 10
+	MinJobTimeoutSeconds     = 60
+	MaxJobTimeoutSeconds     = 86400
+	MinJobBackoffSeconds     = 0
+	MaxJobBackoffSeconds     = 3600
+)
+
+// BackupSettings are the global job and verification settings editable from
+// the Backup tab of the Configuration screen.
+type BackupSettings struct {
+	JobTries        int    `json:"job_tries"`
+	JobTimeout      int    `json:"job_timeout"`
+	JobBackoff      int    `json:"job_backoff"`
+	VerifyFiles     bool   `json:"verify_files"`
+	VerifyFilesCron string `json:"verify_files_cron"`
+}
+
+// DefaultBackupSettings returns the defaults used for settings without a
+// stored row, mirroring the original application's defaults.
+func DefaultBackupSettings() BackupSettings {
+	return BackupSettings{
+		JobTries:        DefaultJobTries,
+		JobTimeout:      DefaultJobTimeoutSeconds,
+		JobBackoff:      DefaultJobBackoffSeconds,
+		VerifyFiles:     true,
+		VerifyFilesCron: DefaultVerifyFilesCron,
+	}
+}
 
 // ApplicationSettings are the runtime application settings editable from the
 // Configuration screen. Environment variables are read-only and reported
@@ -624,6 +663,7 @@ type Job struct {
 	Payload           string     `json:"-"`
 	TriggeredByUserID *int64     `json:"triggered_by_user_id"`
 	LeaseExpiresAt    *string    `json:"lease_expires_at"`
+	NextAttemptAt     *string    `json:"next_attempt_at"`
 	Attempts          int        `json:"attempts"`
 	StartedAt         *string    `json:"started_at"`
 	CompletedAt       *string    `json:"completed_at"`

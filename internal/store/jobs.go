@@ -9,8 +9,8 @@ import (
 
 const jobSelect = `SELECT j.id, j.organization_id, j.database_server_id, j.backup_id, j.snapshot_id, j.kind, j.status,
 	j.trigger_source, j.database_name, j.filename, j.file_size, j.checksum, j.duration_ms, j.error_message, j.logs,
-	j.agent_id, j.payload, j.triggered_by_user_id, j.lease_expires_at, j.attempts, j.started_at, j.completed_at,
-	j.created_at, j.updated_at, COALESCE(ds.name, ''), COALESCE(ds.database_type, '')
+	j.agent_id, j.payload, j.triggered_by_user_id, j.lease_expires_at, j.next_attempt_at, j.attempts, j.started_at,
+	j.completed_at, j.created_at, j.updated_at, COALESCE(ds.name, ''), COALESCE(ds.database_type, '')
 	FROM backup_jobs j LEFT JOIN database_servers ds ON ds.id = j.database_server_id`
 
 func ptrString(ns sql.NullString) *string {
@@ -33,10 +33,10 @@ func scanJob(row rowScanner) (*model.Job, error) {
 	j := &model.Job{}
 	var serverID, backupID, agentID sql.NullString
 	var triggeredBy sql.NullInt64
-	var lease, started, completed sql.NullString
+	var lease, nextAttempt, started, completed sql.NullString
 	if err := row.Scan(&j.ID, &j.OrganizationID, &serverID, &backupID, &j.SnapshotID, &j.Kind, &j.Status,
 		&j.TriggerSource, &j.DatabaseName, &j.Filename, &j.FileSize, &j.Checksum, &j.DurationMs, &j.ErrorMessage,
-		&j.Logs, &agentID, &j.Payload, &triggeredBy, &lease, &j.Attempts, &started, &completed,
+		&j.Logs, &agentID, &j.Payload, &triggeredBy, &lease, &nextAttempt, &j.Attempts, &started, &completed,
 		&j.CreatedAt, &j.UpdatedAt, &j.ServerName, &j.ServerType); err != nil {
 		return nil, err
 	}
@@ -45,6 +45,7 @@ func scanJob(row rowScanner) (*model.Job, error) {
 	j.AgentID = ptrString(agentID)
 	j.TriggeredByUserID = ptrInt64(triggeredBy)
 	j.LeaseExpiresAt = ptrString(lease)
+	j.NextAttemptAt = ptrString(nextAttempt)
 	j.StartedAt = ptrString(started)
 	j.CompletedAt = ptrString(completed)
 	return j, nil
@@ -154,7 +155,7 @@ func (s *Store) claimJob(where string, args []any, leaseSeconds int, incrementAt
 		lease = now.Add(time.Duration(leaseSeconds) * time.Second).Format(model.TimeFormat)
 	}
 	res, err := tx.Exec(`UPDATE backup_jobs SET status = 'running', started_at = COALESCE(started_at, ?), updated_at = ?,
-		lease_expires_at = ?, attempts = attempts + ? WHERE id = ? AND status = 'pending'`,
+		lease_expires_at = ?, next_attempt_at = NULL, attempts = attempts + ? WHERE id = ? AND status = 'pending'`,
 		nowStr, nowStr, lease, attempts, id)
 	if err != nil {
 		return nil, err
@@ -172,16 +173,22 @@ func (s *Store) claimJob(where string, args []any, leaseSeconds int, incrementAt
 	return job, nil
 }
 
-// ClaimNextLocalJob claims the oldest pending job that runs in this process.
+// ClaimNextLocalJob claims the oldest pending job that runs in this process
+// and whose retry backoff has elapsed.
 func (s *Store) ClaimNextLocalJob() (*model.Job, error) {
-	return s.claimJob(`j.status = 'pending' AND j.agent_id IS NULL AND j.kind IN ('backup', 'restore')`,
-		nil, 0, false)
+	now := time.Now().UTC().Format(model.TimeFormat)
+	return s.claimJob(`j.status = 'pending' AND j.agent_id IS NULL AND j.kind IN ('backup', 'restore')
+		AND (j.next_attempt_at IS NULL OR j.next_attempt_at <= ?)`,
+		[]any{now}, 0, true)
 }
 
-// ClaimNextAgentJob claims the oldest pending job targeted at an agent.
+// ClaimNextAgentJob claims the oldest pending job targeted at an agent and
+// whose retry backoff has elapsed.
 func (s *Store) ClaimNextAgentJob(agentID string, leaseSeconds int) (*model.Job, error) {
-	return s.claimJob(`j.status = 'pending' AND j.agent_id = ? AND j.kind IN ('backup', 'restore', 'discover')`,
-		[]any{agentID}, leaseSeconds, true)
+	now := time.Now().UTC().Format(model.TimeFormat)
+	return s.claimJob(`j.status = 'pending' AND j.agent_id = ? AND j.kind IN ('backup', 'restore', 'discover')
+		AND (j.next_attempt_at IS NULL OR j.next_attempt_at <= ?)`,
+		[]any{agentID, now}, leaseSeconds, true)
 }
 
 // HeartbeatAgentJob extends the lease of a running agent job.
@@ -199,8 +206,9 @@ func (s *Store) HeartbeatAgentJob(jobID, agentID string, leaseSeconds int) error
 }
 
 // RequeueExpiredAgentJobs retries or fails running agent jobs whose lease
-// expired without a heartbeat.
-func (s *Store) RequeueExpiredAgentJobs(maxAttempts int) (int, error) {
+// expired without a heartbeat. Retried jobs wait for the backoff before they
+// can be claimed again.
+func (s *Store) RequeueExpiredAgentJobs(maxAttempts int, backoff time.Duration) (int, error) {
 	now := model.Now()
 	rows, err := s.db.Query(`SELECT id, attempts FROM backup_jobs
 		WHERE status = 'running' AND agent_id IS NOT NULL AND lease_expires_at IS NOT NULL AND lease_expires_at < ?`, now)
@@ -227,10 +235,12 @@ func (s *Store) RequeueExpiredAgentJobs(maxAttempts int) (int, error) {
 	count := 0
 	for _, e := range list {
 		if e.attempts < maxAttempts {
-			_, err = s.db.Exec(`UPDATE backup_jobs SET status = 'pending', lease_expires_at = NULL, updated_at = ? WHERE id = ? AND status = 'running'`,
-				model.Now(), e.id)
+			next := time.Now().UTC().Add(backoff).Format(model.TimeFormat)
+			_, err = s.db.Exec(`UPDATE backup_jobs SET status = 'pending', lease_expires_at = NULL, next_attempt_at = ?, updated_at = ?
+				WHERE id = ? AND status = 'running'`, next, model.Now(), e.id)
 		} else {
-			_, err = s.db.Exec(`UPDATE backup_jobs SET status = 'failed', error_message = 'Agent lease expired', completed_at = ?, lease_expires_at = NULL, updated_at = ? WHERE id = ? AND status = 'running'`,
+			_, err = s.db.Exec(`UPDATE backup_jobs SET status = 'failed', error_message = 'Agent lease expired', completed_at = ?,
+				lease_expires_at = NULL, next_attempt_at = NULL, updated_at = ? WHERE id = ? AND status = 'running'`,
 				model.Now(), model.Now(), e.id)
 		}
 		if err != nil {
@@ -239,6 +249,22 @@ func (s *Store) RequeueExpiredAgentJobs(maxAttempts int) (int, error) {
 		count++
 	}
 	return count, nil
+}
+
+// RequeueJobForRetry moves a running job back to pending after a failed
+// attempt so a worker can retry it once nextAttemptAt has passed. It reports
+// whether the job was requeued; a cancelled or finalized job is left alone.
+func (s *Store) RequeueJobForRetry(id, nextAttemptAt, errorMessage string, logs []model.LogEntry, durationMs int64) (bool, error) {
+	now := model.Now()
+	res, err := s.db.Exec(`UPDATE backup_jobs SET status = 'pending', error_message = ?, logs = ?, duration_ms = ?,
+		completed_at = NULL, lease_expires_at = NULL, next_attempt_at = ?, updated_at = ?
+		WHERE id = ? AND status = 'running'`,
+		errorMessage, model.LogsToJSON(logs), durationMs, nextAttemptAt, now, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 // UpdateJobLogs replaces the stored log entries of a job.
@@ -251,7 +277,7 @@ func (s *Store) UpdateJobLogs(id string, logs []model.LogEntry) error {
 func (s *Store) MarkJobFailed(id, errorMessage string, logs []model.LogEntry, durationMs int64) error {
 	now := model.Now()
 	_, err := s.db.Exec(`UPDATE backup_jobs SET status = 'failed', error_message = ?, logs = ?, duration_ms = ?,
-		completed_at = ?, lease_expires_at = NULL, updated_at = ? WHERE id = ? AND status != 'cancelled'`,
+		completed_at = ?, lease_expires_at = NULL, next_attempt_at = NULL, updated_at = ? WHERE id = ? AND status != 'cancelled'`,
 		errorMessage, model.LogsToJSON(logs), durationMs, now, now, id)
 	return err
 }
@@ -260,7 +286,7 @@ func (s *Store) MarkJobFailed(id, errorMessage string, logs []model.LogEntry, du
 func (s *Store) MarkJobCompleted(id string, logs []model.LogEntry, durationMs int64) error {
 	now := model.Now()
 	_, err := s.db.Exec(`UPDATE backup_jobs SET status = 'completed', error_message = '', logs = ?, duration_ms = ?,
-		completed_at = ?, lease_expires_at = NULL, updated_at = ? WHERE id = ? AND status != 'cancelled'`,
+		completed_at = ?, lease_expires_at = NULL, next_attempt_at = NULL, updated_at = ? WHERE id = ? AND status != 'cancelled'`,
 		model.LogsToJSON(logs), durationMs, now, now, id)
 	return err
 }
@@ -269,7 +295,7 @@ func (s *Store) MarkJobCompleted(id string, logs []model.LogEntry, durationMs in
 func (s *Store) CancelJob(id string) (bool, error) {
 	now := model.Now()
 	res, err := s.db.Exec(`UPDATE backup_jobs SET status = 'cancelled', error_message = 'Cancelled by user',
-		completed_at = ?, lease_expires_at = NULL, updated_at = ?
+		completed_at = ?, lease_expires_at = NULL, next_attempt_at = NULL, updated_at = ?
 		WHERE id = ? AND status IN ('pending', 'running')`, now, now, id)
 	if err != nil {
 		return false, err

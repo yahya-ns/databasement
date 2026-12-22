@@ -173,6 +173,7 @@ export interface Job {
   agent_id: string | null;
   triggered_by_user_id: number | null;
   lease_expires_at: string | null;
+  next_attempt_at: string | null;
   attempts: number;
   started_at: string | null;
   completed_at: string | null;
@@ -251,5 +252,18 @@ export interface ApplicationSettings {
 export interface ApplicationSettingsResponse {
   environment: EnvironmentVariable[];
   settings: ApplicationSettings;
+  can: { manage: boolean };
+}
+
+export interface BackupSettings {
+  job_tries: number;
+  job_timeout: number;
+  job_backoff: number;
+  verify_files: boolean;
+  verify_files_cron: string;
+}
+
+export interface BackupSettingsResponse {
+  settings: BackupSettings;
   can: { manage: boolean };
 }

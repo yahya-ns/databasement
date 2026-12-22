@@ -3,6 +3,9 @@ package api
 import (
 	"net/http"
 	"strconv"
+	"strings"
+
+	"github.com/robfig/cron/v3"
 
 	"databasement/internal/model"
 )
@@ -71,4 +74,85 @@ func (s *Server) handleUpdateApplicationSettings(w http.ResponseWriter, r *http.
 		return
 	}
 	s.writeApplicationSettings(w, p)
+}
+
+func (s *Server) writeBackupSettings(w http.ResponseWriter, p *principal, settings model.BackupSettings) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"settings": settings,
+		"can":      map[string]bool{"manage": p.Can(model.AbilityManageBackupSettings)},
+	})
+}
+
+func (s *Server) handleGetBackupSettings(w http.ResponseWriter, r *http.Request, p *principal) {
+	settings, err := s.deps.Store.BackupSettings()
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	s.writeBackupSettings(w, p, settings)
+}
+
+func (s *Server) handleUpdateBackupSettings(w http.ResponseWriter, r *http.Request, p *principal) {
+	var in struct {
+		JobTries        *int    `json:"job_tries"`
+		JobTimeout      *int    `json:"job_timeout"`
+		JobBackoff      *int    `json:"job_backoff"`
+		VerifyFiles     *bool   `json:"verify_files"`
+		VerifyFilesCron *string `json:"verify_files_cron"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeValidation(w, "Invalid request body.")
+		return
+	}
+	switch {
+	case in.JobTries == nil:
+		writeValidation(w, "The job_tries field is required.")
+		return
+	case *in.JobTries < model.MinJobTries || *in.JobTries > model.MaxJobTries:
+		writeValidation(w, "The job tries must be between "+strconv.Itoa(model.MinJobTries)+" and "+strconv.Itoa(model.MaxJobTries)+".")
+		return
+	case in.JobTimeout == nil:
+		writeValidation(w, "The job_timeout field is required.")
+		return
+	case *in.JobTimeout < model.MinJobTimeoutSeconds || *in.JobTimeout > model.MaxJobTimeoutSeconds:
+		writeValidation(w, "The job timeout must be between "+strconv.Itoa(model.MinJobTimeoutSeconds)+" and "+strconv.Itoa(model.MaxJobTimeoutSeconds)+".")
+		return
+	case in.JobBackoff == nil:
+		writeValidation(w, "The job_backoff field is required.")
+		return
+	case *in.JobBackoff < model.MinJobBackoffSeconds || *in.JobBackoff > model.MaxJobBackoffSeconds:
+		writeValidation(w, "The job backoff must be between "+strconv.Itoa(model.MinJobBackoffSeconds)+" and "+strconv.Itoa(model.MaxJobBackoffSeconds)+".")
+		return
+	case in.VerifyFiles == nil:
+		writeValidation(w, "The verify_files field is required.")
+		return
+	}
+	cronExpr := ""
+	if in.VerifyFilesCron != nil {
+		cronExpr = strings.TrimSpace(*in.VerifyFilesCron)
+	}
+	if cronExpr == "" {
+		writeValidation(w, "The verify_files_cron field is required.")
+		return
+	}
+	if len(cronExpr) > 100 {
+		writeValidation(w, "The verify_files_cron may not be greater than 100 characters.")
+		return
+	}
+	if _, err := cron.ParseStandard(cronExpr); err != nil {
+		writeValidation(w, "The verify_files_cron is not a valid cron expression: "+err.Error())
+		return
+	}
+	settings := model.BackupSettings{
+		JobTries:        *in.JobTries,
+		JobTimeout:      *in.JobTimeout,
+		JobBackoff:      *in.JobBackoff,
+		VerifyFiles:     *in.VerifyFiles,
+		VerifyFilesCron: cronExpr,
+	}
+	if err := s.deps.Store.UpdateBackupSettings(settings); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	s.writeBackupSettings(w, p, settings)
 }

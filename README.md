@@ -8,6 +8,7 @@ The original Laravel application stays at the repository root; everything for th
 
 - Database servers: MySQL, MariaDB, PostgreSQL, SQLite, Firebird, Redis/Valkey, MongoDB, Microsoft SQL Server, with optional SSH tunnels.
 - Backups with gzip/zstd compression, multiple storage volumes, cron schedules (in-process scheduler), retention policies (`days`, `gfs`, `forever`) and snapshot locking.
+- Global backup job retry, backoff and timeout settings with per-attempt logging.
 - Restore from snapshots, job history with logs, live cancellation and download of snapshot archives.
 - Snapshot file verification: periodic scheduler check and manual trigger (`POST /api/v1/snapshots/verify` or `databasement verify-files`) that checks every stored copy on its volume and flags snapshots whose archive is missing.
 - Remote agents: the same binary runs as an agent that claims backup/restore/discover jobs and executes them where the database is reachable.
@@ -79,6 +80,12 @@ Runtime application settings live in the SQLite `settings` table and are editabl
 - `PUT /api/v1/settings/application` (super admins only) updates the runtime settings.
 
 Snapshot file verification is configured by the `backup.verify_files` (default `true`) and `backup.verify_files_cron` (default `0 5 * * *`) settings, overridden by the `DATABASEMENT_VERIFY_FILES` and `DATABASEMENT_VERIFY_FILES_CRON` environment variables. The scheduler records its last run in `backup.verify_files_last_run`. `POST /api/v1/snapshots/verify` (requires `manage-backup-settings`) runs a manual check for the caller's organization and returns the number of snapshots, files, missing files and newly missing snapshots.
+
+Global backup job settings live in the same `settings` table and are editable from the **Configuration → Backup** tab:
+
+- `GET /api/v1/settings/backup` (any authenticated member) returns `job_tries` (default `3`), `job_timeout` (seconds, default `7200`), `job_backoff` (seconds, default `60`), `verify_files` and `verify_files_cron`, plus whether the caller may modify them.
+- `PUT /api/v1/settings/backup` (requires `manage-backup-settings`) validates and updates them (`job_tries` 1-10, `job_timeout` 60-86400, `job_backoff` 0-3600, valid cron expression).
+- A failed local backup or restore job is retried up to `job_tries` attempts with `job_backoff` seconds between attempts; each attempt is bounded by `job_timeout` and a timed-out attempt is marked as such in the job logs. Agent jobs with an expired lease are retried following the same tries and backoff.
 
 | Variable | Default | Description |
 |---|---|---|
