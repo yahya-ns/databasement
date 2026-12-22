@@ -67,6 +67,8 @@ func (s *Server) writeErr(w http.ResponseWriter, err error) {
 		writeValidation(w, err.Error())
 	case errors.Is(err, jobs.ErrLocked):
 		writeValidation(w, "Locked snapshots cannot be deleted. Unlock it first.")
+	case errors.Is(err, jobs.ErrJobInProgress):
+		writeError(w, http.StatusConflict, "The backup of this snapshot is still in progress.")
 	case errors.Is(err, jobs.ErrNoFile):
 		writeValidation(w, "No snapshot file is available for this snapshot.")
 	case errors.Is(err, jobs.ErrForbidden):

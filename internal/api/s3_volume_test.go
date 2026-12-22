@@ -505,9 +505,8 @@ func TestS3BackupRestoreVerifyAndDelete(t *testing.T) {
 	// Deleting the snapshot removes the S3 object.
 	st, raw, _ = e.do(admin, http.MethodDelete, "/api/v1/snapshots/"+snapID, nil, xhr())
 	requireStatus(t, st, http.StatusOK, raw)
+	e.waitSnapshotDeleted(admin, snapID)
 	if fake.objectCount() != 0 {
 		t.Fatalf("snapshot delete left S3 object: %v", fake.objectKeys())
 	}
-	st, raw, _ = e.do(admin, http.MethodGet, "/api/v1/snapshots/"+snapID, nil, nil)
-	requireStatus(t, st, http.StatusNotFound, raw)
 }

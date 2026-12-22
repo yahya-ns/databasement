@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"databasement/internal/jobs"
 	"databasement/internal/model"
 	"databasement/internal/store"
 )
@@ -51,11 +52,66 @@ func (s *Server) handleGetSnapshot(w http.ResponseWriter, r *http.Request, p *pr
 }
 
 func (s *Server) handleDeleteSnapshot(w http.ResponseWriter, r *http.Request, p *principal) {
-	if err := s.deps.Jobs.DeleteSnapshot(r.Context(), p.OrgID, r.PathValue("id")); err != nil {
+	var in struct {
+		KeepFiles bool `json:"keep_files"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeJSON(r, &in); err != nil {
+			writeValidation(w, "Invalid request body.")
+			return
+		}
+	}
+	if err := s.deps.Jobs.RequestSnapshotDeletion(p.OrgID, r.PathValue("id"), in.KeepFiles); err != nil {
 		s.writeErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleBulkDeleteSnapshots(w http.ResponseWriter, r *http.Request, p *principal) {
+	var in struct {
+		IDs         []string `json:"ids"`
+		AllMatching bool     `json:"all_matching"`
+		KeepFiles   bool     `json:"keep_files"`
+		ServerID    string   `json:"server_id"`
+		Search      string   `json:"search"`
+		FileMissing *bool    `json:"file_missing"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeValidation(w, "Invalid request body.")
+		return
+	}
+	if !in.AllMatching {
+		if len(in.IDs) == 0 {
+			writeValidation(w, "Select at least one snapshot to delete.")
+			return
+		}
+		if len(in.IDs) > 1000 {
+			writeValidation(w, "At most 1000 snapshots can be deleted at once.")
+			return
+		}
+		for _, id := range in.IDs {
+			if strings.TrimSpace(id) == "" {
+				writeValidation(w, "Snapshot ids must be non-empty strings.")
+				return
+			}
+		}
+	}
+	queued, err := s.deps.Jobs.DispatchSnapshotDeletion(p.OrgID, jobs.SnapshotDeletionRequest{
+		IDs:         in.IDs,
+		AllMatching: in.AllMatching,
+		Filter: store.SnapshotFilter{
+			ServerID:    strings.TrimSpace(in.ServerID),
+			Search:      strings.TrimSpace(in.Search),
+			FileMissing: in.FileMissing,
+		},
+		KeepFiles: in.KeepFiles,
+	})
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]int{"queued": queued})
 }
 
 func (s *Server) handleSnapshotComment(w http.ResponseWriter, r *http.Request, p *principal) {

@@ -13,6 +13,7 @@ The original Laravel application stays at the repository root; everything for th
 - Restore from snapshots, job history with logs, live cancellation and download of snapshot archives.
 - Snapshot file verification: periodic scheduler check and manual trigger (`POST /api/v1/snapshots/verify` or `databasement verify-files`) that checks every stored copy on its volume and flags snapshots whose archive is missing.
 - Snapshot search and filters: `GET /api/v1/snapshots` supports `server_id`, `search` (database name, server name/host, filename, comment, snapshot id, database type, method) and `file_missing=true|false`; the Snapshots page exposes the same filters.
+- Snapshot deletion: `DELETE /api/v1/snapshots/{id}` and `POST /api/v1/snapshots/bulk-delete` (`ids` or `all_matching` plus list filters, optional `keep_files`) run in the background worker pool. Locked snapshots and snapshots whose backup is still in progress are skipped; files are removed per volume and a volume failure records the error on that copy while keeping the snapshot. The Snapshots page supports row selection, bulk delete and select-all-matching, and `databasement cleanup-snapshots [--dry-run]` removes unlocked snapshots past their retention policy.
 - Volume storage quotas: each volume can set `config.max_storage_bytes` (optional limit in bytes, with `config.max_storage_notify_only` to warn instead of blocking). Backups that would push a volume past its limit fail before upload with a clear error, never leave partial files, and are not retried; the Volumes page shows usage against the limit.
 - Notification channel framework: organization-scoped notification channels with encrypted secrets (`GET`/`POST`/`PUT`/`DELETE /api/v1/notification-channels`, `POST /api/v1/notification-channels/{id}/test`), per-server `notification_trigger` (`all`/`success`/`failure`/`none`) and `notification_channel_selection` (`all`/`selected` + `notification_channel_ids`) routing, and automatic dispatch after local and agent backup/restore jobs. Delivery senders are pluggable per channel type.
 - Remote agents: the same binary runs as an agent that claims backup/restore/discover jobs and executes them where the database is reachable.
@@ -145,6 +146,7 @@ Running `./bin/databasement` with `DATABASEMENT_URL` set (without the `agent` su
 | `databasement` / `databasement serve` | Start web server, embedded workers and scheduler |
 | `databasement agent` | Start the remote agent loop |
 | `databasement verify-files` | Verify every stored snapshot copy exists on its volume without starting the server |
+| `databasement cleanup-snapshots [--dry-run]` | Delete unlocked snapshots past their retention policy without starting the server (alias `cleanup:snapshots`) |
 | `databasement version` | Print the version and build commit |
 
 Build with `-ldflags "-X main.commit=<sha>"` to stamp the commit hash reported by the API and agent heartbeat.
@@ -163,7 +165,7 @@ Tests use `httptest` against a temporary SQLite database and a temp data directo
 ## Project layout
 
 ```
-cmd/databasement/     entrypoint: serve, agent, verify-files, version
+cmd/databasement/     entrypoint: serve, agent, verify-files, cleanup-snapshots, version
 internal/
   api/                HTTP API, session/bearer auth, agent protocol, SPA fallback
   agent/              remote agent client loop

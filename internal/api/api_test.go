@@ -247,6 +247,23 @@ func (e *testEnv) waitJob(c *http.Client, id, want string) map[string]any {
 	return nil
 }
 
+// waitSnapshotDeleted polls until the background deletion removes the snapshot.
+func (e *testEnv) waitSnapshotDeleted(c *http.Client, id string) {
+	e.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		st, raw, _ := e.do(c, http.MethodGet, "/api/v1/snapshots/"+id, nil, nil)
+		if st == http.StatusNotFound {
+			return
+		}
+		if st != http.StatusOK {
+			e.t.Fatalf("unexpected status while waiting for snapshot deletion: %d %s", st, raw)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	e.t.Fatalf("timed out waiting for snapshot %s to be deleted", id)
+}
+
 func createSQLiteDB(t *testing.T, path string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)
@@ -761,8 +778,7 @@ func TestSQLiteBackupRestoreAndResources(t *testing.T) {
 	// Delete the unlocked snapshot and its file.
 	st, raw, _ = e.do(admin, http.MethodDelete, "/api/v1/snapshots/"+snapID, nil, xhr())
 	requireStatus(t, st, http.StatusOK, raw)
-	st, raw, _ = e.do(admin, http.MethodGet, "/api/v1/snapshots/"+snapID, nil, nil)
-	requireStatus(t, st, http.StatusNotFound, raw)
+	e.waitSnapshotDeleted(admin, snapID)
 	st, raw, _ = e.do(admin, http.MethodGet, "/api/v1/snapshots/"+snapID+"/download", nil, nil)
 	requireStatus(t, st, http.StatusNotFound, raw)
 

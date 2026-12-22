@@ -362,6 +362,7 @@ func TestSFTPBackupRestoreVerifyAndDelete(t *testing.T) {
 	// Deleting the snapshot removes the remote file.
 	st, raw, _ = e.do(admin, http.MethodDelete, "/api/v1/snapshots/"+snapID, nil, xhr())
 	requireStatus(t, st, http.StatusOK, raw)
+	e.waitSnapshotDeleted(admin, snapID)
 	if _, err := os.Stat(storedFile); !os.IsNotExist(err) {
 		t.Fatalf("snapshot delete left SFTP file: %v", err)
 	}

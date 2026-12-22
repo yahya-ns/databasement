@@ -43,7 +43,8 @@ type Service struct {
 	// execLocalHook is a test hook overriding executeLocal. Nil in production.
 	execLocalHook func(ctx context.Context, job *model.Job, logs *logBuffer, started time.Time) (bool, error)
 
-	wake chan struct{}
+	wake        chan struct{}
+	deleteQueue chan snapshotDeletionWork
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
@@ -89,6 +90,7 @@ func New(st *store.Store, eng *engine.Engine, logger *log.Logger, workers int) *
 		HousekeepingInterval: 30 * time.Second,
 		now:                  time.Now,
 		wake:                 make(chan struct{}, 1),
+		deleteQueue:          make(chan snapshotDeletionWork, 256),
 		running:              map[string]context.CancelFunc{},
 	}
 	svc.ChannelSenders = defaultChannelSenders(svc)
@@ -104,6 +106,11 @@ func (s *Service) Start(parent context.Context) {
 	} else if n > 0 {
 		s.logger.Printf("jobs: marked %d interrupted job(s) as failed after restart", n)
 	}
+	if n, err := s.store.ResetDeletingSnapshotsOnStartup(); err != nil {
+		s.logger.Printf("jobs: reset deleting snapshots: %v", err)
+	} else if n > 0 {
+		s.logger.Printf("jobs: cleared the deleting state of %d snapshot(s) after restart", n)
+	}
 	for i := 0; i < s.workers; i++ {
 		s.wg.Add(1)
 		go func() {
@@ -112,7 +119,11 @@ func (s *Service) Start(parent context.Context) {
 		}()
 	}
 	s.schedulerRunning.Store(true)
-	s.wg.Add(2)
+	s.wg.Add(3)
+	go func() {
+		defer s.wg.Done()
+		s.snapshotDeletionLoop(s.ctx)
+	}()
 	go func() {
 		defer s.wg.Done()
 		s.schedulerLoop(s.ctx)
@@ -439,43 +450,6 @@ func (b *logBuffer) Flush() error {
 		return nil
 	}
 	return b.store.UpdateJobLogs(b.jobID, b.Snapshot())
-}
-
-// DeleteSnapshot removes a snapshot's stored files and then its row. Locked
-// snapshots and snapshots with a file that could not be removed are kept.
-func (s *Service) DeleteSnapshot(ctx context.Context, orgID, id string) error {
-	snap, err := s.store.GetSnapshot(orgID, id)
-	if err != nil {
-		return err
-	}
-	if snap.Locked {
-		return ErrLocked
-	}
-	if err := s.deleteSnapshotRecord(ctx, snap); err != nil {
-		return err
-	}
-	return nil
-}
-
-func (s *Service) deleteSnapshotRecord(ctx context.Context, snap *model.Snapshot) error {
-	for _, f := range snap.Files {
-		if f.VolumeID == nil || !f.FileExists || f.Status != "completed" {
-			continue
-		}
-		vol, err := s.store.FindVolume(*f.VolumeID)
-		if err != nil {
-			// The volume is gone, so the copy cannot exist any more.
-			_ = s.store.MarkSnapshotFileMissing(f.ID)
-			continue
-		}
-		if err := engine.DeleteFile(ctx, VolumeConfig(vol), snap.Filename); err != nil {
-			return fmt.Errorf("delete snapshot file from volume %s: %w", vol.Name, err)
-		}
-	}
-	if err := s.store.DeleteSnapshotRow(snap.OrganizationID, snap.ID); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	return nil
 }
 
 // OpenSnapshotFile opens the first available stored copy of a snapshot for

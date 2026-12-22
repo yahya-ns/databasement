@@ -15,7 +15,7 @@ var ErrJobCancelled = errors.New("job was cancelled")
 
 const snapshotSelect = `SELECT snap.id, snap.organization_id, snap.backup_job_id, snap.database_server_id, snap.backup_id,
 	snap.database_name, snap.database_type, snap.filename, snap.file_size, snap.checksum, snap.compression_type,
-	snap.method, snap.comment, snap.locked, snap.metadata, snap.triggered_by_user_id, snap.started_at, snap.created_at,
+	snap.method, snap.comment, snap.locked, snap.deleting, snap.metadata, snap.triggered_by_user_id, snap.started_at, snap.created_at,
 	COALESCE(ds.name, '')
 	FROM snapshots snap LEFT JOIN database_servers ds ON ds.id = snap.database_server_id`
 
@@ -23,11 +23,11 @@ func (s *Store) scanSnapshot(row rowScanner) (*model.Snapshot, error) {
 	snap := &model.Snapshot{}
 	var jobID, serverID, backupID sql.NullString
 	var triggeredBy sql.NullInt64
-	var locked int
+	var locked, deleting int
 	var metadata string
 	if err := row.Scan(&snap.ID, &snap.OrganizationID, &jobID, &serverID, &backupID,
 		&snap.DatabaseName, &snap.DatabaseType, &snap.Filename, &snap.FileSize, &snap.Checksum, &snap.CompressionType,
-		&snap.Method, &snap.Comment, &locked, &metadata, &triggeredBy, &snap.StartedAt, &snap.CreatedAt,
+		&snap.Method, &snap.Comment, &locked, &deleting, &metadata, &triggeredBy, &snap.StartedAt, &snap.CreatedAt,
 		&snap.ServerName); err != nil {
 		return nil, err
 	}
@@ -36,6 +36,7 @@ func (s *Store) scanSnapshot(row rowScanner) (*model.Snapshot, error) {
 	snap.BackupID = ptrString(backupID)
 	snap.TriggeredByUserID = ptrInt64(triggeredBy)
 	snap.Locked = locked == 1
+	snap.Deleting = deleting == 1
 	snap.Metadata = map[string]any{}
 	if metadata != "" {
 		_ = json.Unmarshal([]byte(metadata), &snap.Metadata)
@@ -334,6 +335,108 @@ func (s *Store) ListSnapshotsForVerification(orgID string) ([]model.Snapshot, er
 func (s *Store) SetSnapshotFileVerification(fileID string, exists bool, verifiedAt string) error {
 	_, err := s.db.Exec(`UPDATE snapshot_files SET file_exists = ?, file_verified_at = ? WHERE id = ?`,
 		boolInt(exists), verifiedAt, fileID)
+	return err
+}
+
+// ListDeletableSnapshotIDs returns the ids of snapshots in an organization
+// that may be deleted: unlocked, not already being deleted, and not linked to
+// an in-progress backup job. When allMatching is false only the given ids are
+// considered; otherwise every snapshot matching filter is returned.
+func (s *Store) ListDeletableSnapshotIDs(orgID string, ids []string, allMatching bool, filter SnapshotFilter) ([]string, error) {
+	if !allMatching && len(ids) == 0 {
+		return []string{}, nil
+	}
+	query := `SELECT snap.id FROM snapshots snap
+		LEFT JOIN database_servers ds ON ds.id = snap.database_server_id
+		LEFT JOIN backup_jobs j ON j.id = snap.backup_job_id
+		WHERE snap.organization_id = ? AND snap.locked = 0 AND snap.deleting = 0
+		AND (j.id IS NULL OR j.status NOT IN ('pending', 'running'))`
+	args := []any{orgID}
+	if !allMatching {
+		placeholders := make([]string, len(ids))
+		for i, id := range ids {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		query += ` AND snap.id IN (` + strings.Join(placeholders, ",") + `)`
+	}
+	if allMatching {
+		if filter.ServerID != "" {
+			query += ` AND snap.database_server_id = ?`
+			args = append(args, filter.ServerID)
+		}
+		if search := strings.TrimSpace(filter.Search); search != "" {
+			like := "%" + strings.ToLower(search) + "%"
+			query += ` AND (LOWER(snap.database_name) LIKE ? OR LOWER(snap.filename) LIKE ? OR LOWER(snap.comment) LIKE ?
+				OR LOWER(snap.id) LIKE ? OR LOWER(snap.database_type) LIKE ? OR LOWER(snap.method) LIKE ?
+				OR LOWER(COALESCE(ds.name, '')) LIKE ? OR LOWER(COALESCE(ds.host, '')) LIKE ?)`
+			args = append(args, like, like, like, like, like, like, like, like)
+		}
+		if filter.FileMissing != nil {
+			const missingExpr = `(EXISTS (SELECT 1 FROM snapshot_files sf WHERE sf.snapshot_id = snap.id AND sf.status = 'completed')
+				AND NOT EXISTS (SELECT 1 FROM snapshot_files sf WHERE sf.snapshot_id = snap.id AND sf.status = 'completed' AND sf.file_exists = 1))`
+			if *filter.FileMissing {
+				query += ` AND ` + missingExpr
+			} else {
+				query += ` AND NOT ` + missingExpr
+			}
+		}
+	}
+	query += ` ORDER BY snap.created_at ASC, snap.id ASC`
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// SetSnapshotsDeleting marks snapshots as queued for deletion or clears it.
+func (s *Store) SetSnapshotsDeleting(ids []string, deleting bool) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range ids {
+		if _, err := tx.Exec(`UPDATE snapshots SET deleting = ? WHERE id = ?`, boolInt(deleting), id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ResetDeletingSnapshotsOnStartup clears the deleting flag left by a previous
+// process so snapshots can be deleted again.
+func (s *Store) ResetDeletingSnapshotsOnStartup() (int, error) {
+	res, err := s.db.Exec(`UPDATE snapshots SET deleting = 0 WHERE deleting = 1`)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+// DeleteSnapshotFileRow forgets a stored copy whose file is gone.
+func (s *Store) DeleteSnapshotFileRow(fileID string) error {
+	_, err := s.db.Exec(`DELETE FROM snapshot_files WHERE id = ?`, fileID)
+	return err
+}
+
+// SetSnapshotFileError records why a stored copy could not be deleted.
+func (s *Store) SetSnapshotFileError(fileID, message string) error {
+	_, err := s.db.Exec(`UPDATE snapshot_files SET error = ? WHERE id = ?`, message, fileID)
 	return err
 }
 

@@ -104,6 +104,7 @@ export interface Snapshot {
   method: string;
   comment: string;
   locked: boolean;
+  deleting: boolean;
   metadata: Record<string, unknown>;
   triggered_by_user_id: number | null;
   started_at: string;

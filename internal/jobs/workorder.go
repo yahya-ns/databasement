@@ -19,6 +19,7 @@ import (
 // Sentinel errors returned by job operations.
 var (
 	ErrLocked        = errors.New("snapshot is locked")
+	ErrJobInProgress = errors.New("snapshot backup job is still in progress")
 	ErrNoFile        = errors.New("no snapshot file is available")
 	ErrJobNotRunning = errors.New("job is not running")
 	ErrForbidden     = errors.New("forbidden")

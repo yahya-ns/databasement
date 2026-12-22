@@ -18,41 +18,79 @@ func (s *Service) ApplyRetention(ctx context.Context, backupID string) int {
 		s.logger.Printf("retention: load backup %s: %v", backupID, err)
 		return 0
 	}
-	policy := backup.RetentionPolicy
-	if policy != "days" && policy != "gfs" {
-		return 0
-	}
-	snapshots, err := s.store.ListSnapshotsForBackup(backup.ID)
-	if err != nil {
-		s.logger.Printf("retention: list snapshots for %s: %v", backup.ID, err)
-		return 0
-	}
-	// Locked snapshots are never candidates and never occupy a keep slot.
-	unlocked := make([]model.Snapshot, 0, len(snapshots))
-	for _, snap := range snapshots {
-		if !snap.Locked {
-			unlocked = append(unlocked, snap)
-		}
-	}
-	var expired []model.Snapshot
-	if policy == "gfs" {
-		expired = expiredByGFS(unlocked, backup, s.now().UTC())
-	} else {
-		expired = expiredByDays(unlocked, backup.RetentionDays, s.now().UTC())
-	}
+	expired := s.expiredSnapshots(backup)
 	deleted := 0
 	for i := range expired {
 		snap := &expired[i]
-		if err := s.deleteSnapshotRecord(ctx, snap); err != nil {
+		ok, err := s.deleteSnapshotNow(ctx, snap, false)
+		if err != nil {
 			s.logger.Printf("retention: delete snapshot %s (%s): %v", snap.ID, snap.DatabaseName, err)
 			continue
 		}
-		deleted++
+		if ok {
+			deleted++
+		}
 	}
 	if deleted > 0 {
 		s.logger.Printf("retention: backup %s deleted %d expired snapshot(s)", backup.ID, deleted)
 	}
 	return deleted
+}
+
+// ApplyRetentionAll applies every backup configuration's retention policy
+// across organizations. With dryRun it only counts the expired snapshots.
+func (s *Service) ApplyRetentionAll(ctx context.Context, dryRun bool) (int, error) {
+	backups, err := s.store.ListBackupsWithRetention()
+	if err != nil {
+		return 0, err
+	}
+	total := 0
+	for i := range backups {
+		if ctx.Err() != nil {
+			return total, ctx.Err()
+		}
+		expired := s.expiredSnapshots(&backups[i])
+		for j := range expired {
+			snap := &expired[j]
+			if dryRun {
+				total++
+				continue
+			}
+			ok, err := s.deleteSnapshotNow(ctx, snap, false)
+			if err != nil {
+				s.logger.Printf("retention: delete snapshot %s (%s): %v", snap.ID, snap.DatabaseName, err)
+				continue
+			}
+			if ok {
+				total++
+			}
+		}
+	}
+	return total, nil
+}
+
+func (s *Service) expiredSnapshots(backup *model.Backup) []model.Snapshot {
+	policy := backup.RetentionPolicy
+	if policy != "days" && policy != "gfs" {
+		return nil
+	}
+	snapshots, err := s.store.ListSnapshotsForBackup(backup.ID)
+	if err != nil {
+		s.logger.Printf("retention: list snapshots for %s: %v", backup.ID, err)
+		return nil
+	}
+	// Locked and already deleting snapshots are never candidates and never
+	// occupy a keep slot.
+	candidates := make([]model.Snapshot, 0, len(snapshots))
+	for _, snap := range snapshots {
+		if !snap.Locked && !snap.Deleting {
+			candidates = append(candidates, snap)
+		}
+	}
+	if policy == "gfs" {
+		return expiredByGFS(candidates, backup, s.now().UTC())
+	}
+	return expiredByDays(candidates, backup.RetentionDays, s.now().UTC())
 }
 
 func expiredByDays(snapshots []model.Snapshot, retentionDays int, now time.Time) []model.Snapshot {

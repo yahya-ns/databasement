@@ -225,6 +225,30 @@ func (s *Store) PrimaryBackup(serverID string) (*model.Backup, error) {
 	return b, nil
 }
 
+// ListBackupsWithRetention returns every backup configuration whose retention
+// policy deletes expired snapshots (days or gfs), across organizations.
+func (s *Store) ListBackupsWithRetention() ([]model.Backup, error) {
+	rows, err := s.db.Query(`SELECT ` + backupColumns + ` FROM backups b
+		WHERE b.retention_policy IN ('days', 'gfs') ORDER BY b.created_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.Backup
+	for rows.Next() {
+		b, err := scanBackup(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, *b)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // BackupsBySchedule lists every backup configuration using a schedule.
 func (s *Store) BackupsBySchedule(scheduleID string) ([]model.Backup, error) {
 	rows, err := s.db.Query(`SELECT `+backupColumns+` FROM backups b WHERE b.backup_schedule_id = ? ORDER BY b.created_at ASC`, scheduleID)

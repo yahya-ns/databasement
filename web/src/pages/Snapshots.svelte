@@ -40,6 +40,9 @@
   let savingComment = $state(false);
   let verifying = $state(false);
   let busyId = $state('');
+  let selected = $state<string[]>([]);
+  let allMatching = $state(false);
+  let bulkBusy = $state(false);
 
   const canDownload = $derived(app.can('download-snapshots'));
   const canDelete = $derived(app.can('delete-snapshots'));
@@ -48,6 +51,10 @@
   const canVerify = $derived(app.can('manage-backup-settings'));
   const hasFilters = $derived(search.trim() !== '' || serverFilter !== '' || fileFilter !== '');
   const totalBytes = $derived(snapshots.reduce((sum, snap) => sum + (snap.file_size || 0), 0));
+  const selectable = $derived(snapshots.filter((snap) => !snap.locked && !snap.deleting));
+  const selectedSet = $derived(new Set(selected));
+  const pageFullySelected = $derived(selectable.length > 0 && selectable.every((snap) => selectedSet.has(snap.id)));
+  const hasSelection = $derived(selected.length > 0 || allMatching);
 
   let loadSeq = 0;
 
@@ -99,6 +106,8 @@
     search;
     serverFilter;
     fileFilter;
+    selected = [];
+    allMatching = false;
     const delay = search.trim() ? 250 : 0;
     const timer = setTimeout(() => {
       void load();
@@ -109,6 +118,29 @@
   function updateSnapshot(updated: Snapshot) {
     snapshots = snapshots.map((snap) => (snap.id === updated.id ? updated : snap));
   }
+
+  function clearSelection() {
+    selected = [];
+    allMatching = false;
+  }
+
+  function toggleSelected(snap: Snapshot) {
+    allMatching = false;
+    selected = selectedSet.has(snap.id) ? selected.filter((id) => id !== snap.id) : [...selected, snap.id];
+  }
+
+  function toggleSelectAll() {
+    allMatching = false;
+    selected = pageFullySelected ? [] : selectable.map((snap) => snap.id);
+  }
+
+  $effect(() => {
+    if (!snapshots.some((snap) => snap.deleting)) {
+      return;
+    }
+    const timer = setTimeout(() => void load(), 2000);
+    return () => clearTimeout(timer);
+  });
 
   async function toggleLock(snap: Snapshot) {
     busyId = snap.id;
@@ -138,12 +170,50 @@
     busyId = snap.id;
     try {
       await api.del(`/api/v1/snapshots/${encodeURIComponent(snap.id)}`);
-      snapshots = snapshots.filter((item) => item.id !== snap.id);
-      app.toast('Snapshot deleted.');
+      updateSnapshot({ ...snap, deleting: true });
+      app.toast('Snapshot deletion started.');
     } catch (err) {
       app.notifyError(err);
     } finally {
       busyId = '';
+    }
+  }
+
+  async function removeSelected() {
+    if (!hasSelection) {
+      return;
+    }
+    const label = allMatching ? 'all matching snapshots' : `${selected.length} selected snapshot${selected.length === 1 ? '' : 's'}`;
+    const ok = await app.ask({
+      title: 'Delete snapshots',
+      message: `Delete ${label} and their stored archive files? Locked or in-progress snapshots are skipped. This cannot be undone.`,
+      confirmLabel: 'Delete snapshots',
+      danger: true,
+    });
+    if (!ok) {
+      return;
+    }
+    bulkBusy = true;
+    try {
+      let body: Record<string, unknown>;
+      if (allMatching) {
+        body = {
+          all_matching: true,
+          server_id: serverFilter,
+          search: search.trim(),
+          file_missing: fileFilter === 'missing' ? true : fileFilter === 'present' ? false : undefined,
+        };
+      } else {
+        body = { ids: selected };
+      }
+      const res = await api.post<{ queued: number }>('/api/v1/snapshots/bulk-delete', body);
+      clearSelection();
+      await load();
+      app.toast(`${res.queued} snapshot${res.queued === 1 ? '' : 's'} queued for deletion.`);
+    } catch (err) {
+      app.notifyError(err);
+    } finally {
+      bulkBusy = false;
     }
   }
 
@@ -258,6 +328,30 @@
         </div>
       </div>
 
+      {#if canDelete && hasSelection}
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-base-300 bg-base-200 px-4 py-2 text-sm">
+          {#if allMatching}
+            <span>All snapshots matching the current filters are selected.</span>
+          {:else}
+            <span>{selected.length} snapshot{selected.length === 1 ? '' : 's'} selected</span>
+            {#if pageFullySelected}
+              <button type="button" class="btn btn-link btn-xs px-0" onclick={() => (allMatching = true)}>
+                Select all matching snapshots
+              </button>
+            {/if}
+          {/if}
+          <button type="button" class="btn btn-ghost btn-xs" onclick={clearSelection}>Clear selection</button>
+          <button type="button" class="btn btn-error btn-xs ml-auto" onclick={removeSelected} disabled={bulkBusy}>
+            {#if bulkBusy}
+              <span class="loading loading-spinner loading-xs"></span>
+            {:else}
+              <Trash2 size={14} />
+            {/if}
+            Delete
+          </button>
+        </div>
+      {/if}
+
       {#if loading && snapshots.length === 0}
         <div class="flex items-center gap-3 p-10 text-base-content/60">
           <span class="loading loading-spinner loading-md"></span> Loading snapshots…
@@ -280,6 +374,18 @@
           <table class="table table-sm">
             <thead>
               <tr>
+                {#if canDelete}
+                  <th class="w-8">
+                    <input
+                      type="checkbox"
+                      class="checkbox checkbox-xs"
+                      checked={pageFullySelected}
+                      disabled={selectable.length === 0 || allMatching}
+                      onchange={toggleSelectAll}
+                      aria-label="Select all snapshots on this page"
+                    />
+                  </th>
+                {/if}
                 <th>Database</th>
                 <th>Server</th>
                 <th>Archive</th>
@@ -292,12 +398,29 @@
             <tbody>
               {#each snapshots as snap (snap.id)}
                 <tr class="hover">
+                  {#if canDelete}
+                    <td>
+                      <input
+                        type="checkbox"
+                        class="checkbox checkbox-xs"
+                        checked={allMatching || selectedSet.has(snap.id)}
+                        disabled={snap.locked || snap.deleting || allMatching}
+                        onchange={() => toggleSelected(snap)}
+                        aria-label={`Select snapshot ${snap.filename}`}
+                      />
+                    </td>
+                  {/if}
                   <td>
                     <div class="font-mono text-xs break-all">{snap.database_name}</div>
                     <div class="mt-0.5 flex items-center gap-1.5">
                       <span class="badge badge-outline badge-xs">{databaseTypeLabel(snap.database_type)}</span>
                       {#if snap.locked}
                         <span class="badge badge-warning badge-xs gap-1"><Lock size={10} /> locked</span>
+                      {/if}
+                      {#if snap.deleting}
+                        <span class="badge badge-info badge-xs gap-1">
+                          <span class="loading loading-spinner loading-xs"></span> Deleting
+                        </span>
                       {/if}
                       {#if snap.file_missing}
                         <span
@@ -315,6 +438,17 @@
                     <div class="text-[11px] text-base-content/50">
                       {formatBytes(snap.file_size)} · {snap.compression_type || 'gzip'}
                     </div>
+                    {#if snap.files?.some((file) => file.error)}
+                      <div class="mt-1 flex flex-wrap gap-1">
+                        {#each snap.files as file (file.id)}
+                          {#if file.error}
+                            <span class="badge badge-error badge-xs" title={file.error}>
+                              {file.volume_name || 'volume'}: {file.error}
+                            </span>
+                          {/if}
+                        {/each}
+                      </div>
+                    {/if}
                   </td>
                   <td><span class="badge badge-ghost badge-xs">{snap.method || 'manual'}</span></td>
                   <td class="text-xs whitespace-nowrap">
@@ -377,7 +511,7 @@
                             <Lock size={14} />
                           {/if}
                         </button>
-                        {#if !snap.locked}
+                        {#if !snap.locked && !snap.deleting}
                           <button
                             type="button"
                             class="btn btn-ghost btn-xs text-error"

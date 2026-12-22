@@ -786,6 +786,7 @@ type Snapshot struct {
 	Method            string         `json:"method"`
 	Comment           string         `json:"comment"`
 	Locked            bool           `json:"locked"`
+	Deleting          bool           `json:"deleting"`
 	Metadata          map[string]any `json:"metadata"`
 	TriggeredByUserID *int64         `json:"triggered_by_user_id"`
 	StartedAt         string         `json:"started_at"`

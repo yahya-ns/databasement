@@ -449,9 +449,8 @@ func TestGDriveBackupRestoreVerifyAndDelete(t *testing.T) {
 	// Deleting the snapshot removes the Google Drive file.
 	st, raw, _ = e.do(admin, http.MethodDelete, "/api/v1/snapshots/"+snapID, nil, xhr())
 	requireStatus(t, st, http.StatusOK, raw)
+	e.waitSnapshotDeleted(admin, snapID)
 	if files := fake.storedFiles(); len(files) != 0 {
 		t.Fatalf("snapshot delete left Google Drive files: %v", files)
 	}
-	st, raw, _ = e.do(admin, http.MethodGet, "/api/v1/snapshots/"+snapID, nil, nil)
-	requireStatus(t, st, http.StatusNotFound, raw)
 }
