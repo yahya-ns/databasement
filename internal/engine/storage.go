@@ -32,6 +32,8 @@ func filesystemFor(vol VolumeConfig) (Filesystem, error) {
 		return newS3Filesystem(vol)
 	case string(model.VolumeSFTP):
 		return newSftpFilesystem(vol)
+	case string(model.VolumeFTP):
+		return newFtpFilesystem(vol)
 	case string(model.VolumeGDrive):
 		return newGDriveFilesystem(vol)
 	default:

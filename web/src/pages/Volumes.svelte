@@ -12,7 +12,7 @@
   let modalOpen = $state(false);
   let editing = $state<Volume | null>(null);
   let name = $state('');
-  let volumeType = $state<'local' | 's3' | 'sftp' | 'gdrive'>('local');
+  let volumeType = $state<'local' | 's3' | 'sftp' | 'ftp' | 'gdrive'>('local');
   let path = $state('');
   let bucket = $state('');
   let prefix = $state('');
@@ -42,6 +42,16 @@
   let sftpKeyPassphrase = $state('');
   let sftpRoot = $state('/');
   let sftpTimeout = $state('10');
+
+  // FTP fields
+  let ftpHost = $state('');
+  let ftpPort = $state('21');
+  let ftpUsername = $state('');
+  let ftpPassword = $state('');
+  let ftpRoot = $state('/');
+  let ftpSsl = $state(false);
+  let ftpPassive = $state(true);
+  let ftpTimeout = $state('90');
 
   // Google Drive fields
   let gdriveClientId = $state('');
@@ -93,6 +103,15 @@
     sftpKeyPassphrase = '';
     sftpRoot = '/';
     sftpTimeout = '10';
+    // FTP fields
+    ftpHost = '';
+    ftpPort = '21';
+    ftpUsername = '';
+    ftpPassword = '';
+    ftpRoot = '/';
+    ftpSsl = false;
+    ftpPassive = true;
+    ftpTimeout = '90';
     // Google Drive fields
     gdriveClientId = '';
     gdriveClientSecret = '';
@@ -117,9 +136,11 @@
         ? 's3'
         : volume.type === 'sftp'
           ? 'sftp'
-          : volume.type === 'gdrive'
-            ? 'gdrive'
-            : 'local';
+          : volume.type === 'ftp'
+            ? 'ftp'
+            : volume.type === 'gdrive'
+              ? 'gdrive'
+              : 'local';
     resetConfigFields();
     path = configString(volume, 'path');
     bucket = configString(volume, 'bucket');
@@ -150,6 +171,15 @@
     sftpKeyPassphrase = '';
     sftpRoot = configString(volume, 'root') || '/';
     sftpTimeout = configString(volume, 'timeout') || '10';
+    // FTP fields
+    ftpHost = configString(volume, 'host') || '';
+    ftpPort = configString(volume, 'port') || '21';
+    ftpUsername = configString(volume, 'username') || '';
+    ftpPassword = '';
+    ftpRoot = configString(volume, 'root') || '/';
+    ftpSsl = volume.config?.ssl === true;
+    ftpPassive = volume.config?.passive !== false;
+    ftpTimeout = configString(volume, 'timeout') || '90';
     // Google Drive fields
     gdriveClientId = configString(volume, 'client_id');
     gdriveClientSecret = '';
@@ -214,6 +244,15 @@
         config.key_passphrase = sftpKeyPassphrase;
         config.root = sftpRoot.trim();
         config.timeout = sftpTimeout.trim();
+      } else if (volumeType === 'ftp') {
+        config.host = ftpHost.trim();
+        config.port = ftpPort.trim();
+        config.username = ftpUsername.trim();
+        config.password = ftpPassword;
+        config.root = ftpRoot.trim();
+        config.ssl = ftpSsl;
+        config.passive = ftpPassive;
+        config.timeout = ftpTimeout.trim();
       } else if (volumeType === 'gdrive') {
         config.client_id = gdriveClientId.trim();
         config.client_secret = gdriveClientSecret;
@@ -304,10 +343,13 @@
       const prefixPath = configString(volume, 'prefix');
       return prefixPath ? `${bucketName}/${prefixPath}` : bucketName;
     }
-    if (volume.type === 'sftp') {
+    if (volume.type === 'sftp' || volume.type === 'ftp') {
       const host = configString(volume, 'host');
+      const port = configString(volume, 'port');
       const root = configString(volume, 'root');
-      return root ? `${host}:${root}` : host;
+      const defaultPort = volume.type === 'ftp' ? '21' : '22';
+      const hostPort = port && port !== defaultPort ? `${host}:${port}` : host;
+      return root ? `${hostPort}:${root}` : hostPort;
     }
     if (volume.type === 'gdrive') {
       return configString(volume, 'folder_id') || 'My Drive';
@@ -320,7 +362,9 @@
       ? 'Amazon S3'
       : type === 'sftp'
         ? 'SFTP / SSH'
-        : type === 'gdrive'
+        : type === 'ftp'
+          ? 'FTP'
+          : type === 'gdrive'
           ? 'Google Drive'
           : type === 'local'
             ? 'Local Storage'
@@ -474,7 +518,7 @@
 
   <div class="alert alert-info alert-soft text-sm">
     <HardDrive size={18} />
-    <span>Local storage, Amazon S3/S3-compatible, SFTP and Google Drive volumes are available. Other cloud and remote connectors can be added later without changing backup configurations.</span>
+    <span>Local storage, Amazon S3/S3-compatible, SFTP, FTP and Google Drive volumes are available. Other cloud and remote connectors can be added later without changing backup configurations.</span>
   </div>
 </div>
 
@@ -495,6 +539,7 @@
         <option value="local">Local Storage</option>
         <option value="s3">Amazon S3 / S3-compatible</option>
         <option value="sftp">SFTP / SSH</option>
+        <option value="ftp">FTP</option>
         <option value="gdrive">Google Drive</option>
       </select>
     </label>
@@ -646,6 +691,67 @@
         <input class="input input-bordered w-full font-mono text-sm" type="number" min="1" max="300" bind:value={sftpTimeout} placeholder="10" />
         <span class="mt-1 text-xs text-base-content/60">Connection timeout in seconds (default: 10).</span>
       </label>
+    {:else if volumeType === 'ftp'}
+      <div class="alert alert-warning alert-soft text-sm">
+        <span>Plain FTP sends credentials and data in clear text: enable SSL (explicit FTPS), or prefer SFTP.</span>
+      </div>
+      <div class="grid gap-4 sm:grid-cols-2">
+        <label class="form-control w-full">
+          <span class="label-text mb-1 block text-sm font-medium">Host</span>
+          <input class="input input-bordered w-full font-mono text-sm" type="text" bind:value={ftpHost} placeholder="ftp.example.com" required maxlength="255" />
+        </label>
+        <label class="form-control w-full">
+          <span class="label-text mb-1 block text-sm font-medium">Port</span>
+          <input class="input input-bordered w-full font-mono text-sm" type="number" min="1" max="65535" bind:value={ftpPort} placeholder="21" />
+        </label>
+      </div>
+
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">Username</span>
+        <input class="input input-bordered w-full font-mono text-sm" type="text" bind:value={ftpUsername} placeholder="backup-user" required maxlength="255" />
+      </label>
+
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">Password</span>
+        <input
+          class="input input-bordered w-full font-mono text-sm"
+          type="password"
+          bind:value={ftpPassword}
+          autocomplete="new-password"
+          maxlength="1000"
+          placeholder={editing ? 'Leave blank to keep the current password' : ''}
+        />
+      </label>
+
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">Root path</span>
+        <input class="input input-bordered w-full font-mono text-sm" type="text" bind:value={ftpRoot} placeholder="/" maxlength="500" />
+        <span class="mt-1 text-xs text-base-content/60">Absolute path on the FTP server where backups will be stored (default: /).</span>
+      </label>
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <label class="form-control w-full">
+          <span class="label-text mb-1 block text-sm font-medium">Timeout (seconds)</span>
+          <input class="input input-bordered w-full font-mono text-sm" type="number" min="1" max="300" bind:value={ftpTimeout} placeholder="90" />
+        </label>
+      </div>
+
+      <div class="space-y-2">
+        <label class="flex cursor-pointer items-start gap-3">
+          <input type="checkbox" class="checkbox checkbox-primary checkbox-sm mt-0.5" bind:checked={ftpSsl} />
+          <span class="text-sm">
+            Use SSL (explicit FTPS)
+            <span class="mt-0.5 block text-xs text-base-content/60">Upgrades the connection with AUTH TLS and protects data transfers (PROT P).</span>
+          </span>
+        </label>
+        <label class="flex cursor-pointer items-start gap-3">
+          <input type="checkbox" class="checkbox checkbox-primary checkbox-sm mt-0.5" bind:checked={ftpPassive} />
+          <span class="text-sm">
+            Passive mode
+            <span class="mt-0.5 block text-xs text-base-content/60">Recommended; disable only if the server requires active mode.</span>
+          </span>
+        </label>
+      </div>
     {:else if volumeType === 'gdrive'}
       <label class="form-control w-full">
         <span class="label-text mb-1 block text-sm font-medium">Client ID</span>

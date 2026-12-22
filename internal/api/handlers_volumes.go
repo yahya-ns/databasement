@@ -38,7 +38,7 @@ func validateVolumeInput(orgID string, existing *model.Volume, in *volumeInput) 
 		volType = string(model.VolumeLocal)
 	}
 	switch model.VolumeType(volType) {
-	case model.VolumeLocal, model.VolumeS3, model.VolumeSFTP, model.VolumeGDrive:
+	case model.VolumeLocal, model.VolumeS3, model.VolumeSFTP, model.VolumeFTP, model.VolumeGDrive:
 	default:
 		return nil, &jobs.ValidationError{Message: fmt.Sprintf("Volume type %q is not supported at the moment.", volType)}
 	}
@@ -88,6 +88,10 @@ func validateVolumeInput(orgID string, existing *model.Volume, in *volumeInput) 
 			}
 		}
 		if err := normalizeSftpConfig(cfg); err != nil {
+			return nil, err
+		}
+	case model.VolumeFTP:
+		if err := normalizeFtpConfig(cfg); err != nil {
 			return nil, err
 		}
 	case model.VolumeGDrive:
@@ -283,6 +287,135 @@ func normalizeSftpConfig(cfg map[string]any) error {
 	}
 
 	return nil
+}
+
+func normalizeFtpConfig(cfg map[string]any) error {
+	host, err := sftpConfigString(cfg, "host")
+	if err != nil {
+		return err
+	}
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return &jobs.ValidationError{Message: "The host field is required."}
+	}
+	if len(host) > 255 {
+		return &jobs.ValidationError{Message: "The host may not be greater than 255 characters."}
+	}
+	for _, r := range host {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == ':' || r == '[' || r == ']' || r == '-' || r == '_') {
+			return &jobs.ValidationError{Message: "The host contains invalid characters."}
+		}
+	}
+	cfg["host"] = host
+
+	port, err := sftpConfigString(cfg, "port")
+	if err != nil {
+		return err
+	}
+	port = strings.TrimSpace(port)
+	if port == "" {
+		cfg["port"] = "21"
+	} else {
+		p, err := strconv.Atoi(port)
+		if err != nil || p < 1 || p > 65535 {
+			return &jobs.ValidationError{Message: fmt.Sprintf("The port field must be an integer between 1 and 65535, got %q", port)}
+		}
+		cfg["port"] = port
+	}
+
+	username, err := sftpConfigString(cfg, "username")
+	if err != nil {
+		return err
+	}
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return &jobs.ValidationError{Message: "The username field is required."}
+	}
+	if len(username) > 255 {
+		return &jobs.ValidationError{Message: "The username may not be greater than 255 characters."}
+	}
+	cfg["username"] = username
+
+	password, err := sftpConfigString(cfg, "password")
+	if err != nil {
+		return err
+	}
+	if password == "" {
+		return &jobs.ValidationError{Message: "The password field is required."}
+	}
+	if len(password) > 1000 {
+		return &jobs.ValidationError{Message: "The password may not be greater than 1000 characters."}
+	}
+	cfg["password"] = password
+
+	root, err := sftpConfigString(cfg, "root")
+	if err != nil {
+		return err
+	}
+	root = strings.TrimSpace(root)
+	if root == "" {
+		cfg["root"] = "/"
+	} else {
+		if len(root) > 500 {
+			return &jobs.ValidationError{Message: "The root may not be greater than 500 characters."}
+		}
+		if strings.ContainsRune(root, '\x00') || strings.ContainsRune(root, '\r') {
+			return &jobs.ValidationError{Message: "The root contains invalid characters."}
+		}
+		if strings.Contains(root, "..") {
+			return &jobs.ValidationError{Message: "The root must not contain path traversal sequences (..)."}
+		}
+		if strings.Contains(root, `\`) {
+			return &jobs.ValidationError{Message: "The root must not contain backslashes."}
+		}
+		cfg["root"] = root
+	}
+
+	timeout, err := sftpConfigString(cfg, "timeout")
+	if err != nil {
+		return err
+	}
+	timeout = strings.TrimSpace(timeout)
+	if timeout == "" {
+		cfg["timeout"] = "90"
+	} else {
+		t, err := strconv.Atoi(timeout)
+		if err != nil || t < 1 || t > 300 {
+			return &jobs.ValidationError{Message: fmt.Sprintf("The timeout field must be an integer between 1 and 300 seconds, got %q", timeout)}
+		}
+		cfg["timeout"] = timeout
+	}
+
+	ssl, err := ftpConfigBool(cfg, "ssl", false)
+	if err != nil {
+		return err
+	}
+	passive, err := ftpConfigBool(cfg, "passive", true)
+	if err != nil {
+		return err
+	}
+	cfg["ssl"] = ssl
+	cfg["passive"] = passive
+	return nil
+}
+
+func ftpConfigBool(cfg map[string]any, key string, fallback bool) (bool, error) {
+	raw, ok := cfg[key]
+	if !ok || raw == nil || raw == "" {
+		return fallback, nil
+	}
+	switch value := raw.(type) {
+	case bool:
+		return value, nil
+	case string:
+		parsed, err := strconv.ParseBool(strings.TrimSpace(value))
+		if err != nil {
+			return false, &jobs.ValidationError{Message: fmt.Sprintf("The %s field must be true or false.", key)}
+		}
+		return parsed, nil
+	default:
+		return false, &jobs.ValidationError{Message: fmt.Sprintf("The %s field must be true or false.", key)}
+	}
 }
 
 func s3ConfigString(cfg map[string]any, key string) (string, error) {
