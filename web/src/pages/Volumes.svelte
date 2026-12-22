@@ -12,7 +12,7 @@
   let modalOpen = $state(false);
   let editing = $state<Volume | null>(null);
   let name = $state('');
-  let volumeType = $state<'local' | 's3'>('local');
+  let volumeType = $state<'local' | 's3' | 'sftp'>('local');
   let path = $state('');
   let bucket = $state('');
   let prefix = $state('');
@@ -32,6 +32,16 @@
   let saving = $state(false);
   let testingId = $state('');
   let deletingId = $state('');
+
+  // SFTP fields
+  let sftpHost = $state('');
+  let sftpPort = $state('22');
+  let sftpUsername = $state('');
+  let sftpPassword = $state('');
+  let sftpPrivateKey = $state('');
+  let sftpKeyPassphrase = $state('');
+  let sftpRoot = $state('/');
+  let sftpTimeout = $state('10');
 
   const canManage = $derived(app.can('manage-volumes'));
 
@@ -68,6 +78,15 @@
     showS3Advanced = false;
     maxStorageGb = '';
     storageLimitNotifyOnly = false;
+    // SFTP fields
+    sftpHost = '';
+    sftpPort = '22';
+    sftpUsername = '';
+    sftpPassword = '';
+    sftpPrivateKey = '';
+    sftpKeyPassphrase = '';
+    sftpRoot = '/';
+    sftpTimeout = '10';
   }
 
   function openCreate() {
@@ -82,7 +101,7 @@
   function openEdit(volume: Volume) {
     editing = volume;
     name = volume.name;
-    volumeType = volume.type === 's3' ? 's3' : 'local';
+    volumeType = volume.type === 's3' ? 's3' : volume.type === 'sftp' ? 'sftp' : 'local';
     resetConfigFields();
     path = configString(volume, 'path');
     bucket = configString(volume, 'bucket');
@@ -104,13 +123,28 @@
     const limit = maxStorageBytes(volume);
     maxStorageGb = limit ? String(Number((limit / 1024 ** 3).toFixed(3))) : '';
     storageLimitNotifyOnly = volume.config?.max_storage_notify_only === true;
+    // SFTP fields
+    sftpHost = configString(volume, 'host') || '';
+    sftpPort = configString(volume, 'port') || '22';
+    sftpUsername = configString(volume, 'username') || '';
+    sftpPassword = '';
+    sftpPrivateKey = '';
+    sftpKeyPassphrase = '';
+    sftpRoot = configString(volume, 'root') || '/';
+    sftpTimeout = configString(volume, 'timeout') || '10';
     formError = '';
     modalOpen = true;
   }
 
   function configString(volume: Volume, key: string): string {
     const value = volume.config?.[key];
-    return typeof value === 'string' ? value : '';
+    if (typeof value === 'string') {
+      return value;
+    }
+    if (typeof value === 'number') {
+      return String(value);
+    }
+    return '';
   }
 
   async function save(event: SubmitEvent) {
@@ -148,6 +182,15 @@
         config.custom_role_arn = customRoleArn.trim();
         config.role_session_name = roleSessionName.trim();
         config.sts_endpoint = stsEndpoint.trim();
+      } else if (volumeType === 'sftp') {
+        config.host = sftpHost.trim();
+        config.port = sftpPort.trim();
+        config.username = sftpUsername.trim();
+        config.password = sftpPassword;
+        config.private_key = sftpPrivateKey;
+        config.key_passphrase = sftpKeyPassphrase;
+        config.root = sftpRoot.trim();
+        config.timeout = sftpTimeout.trim();
       } else {
         config.path = path.trim();
       }
@@ -233,11 +276,16 @@
       const prefixPath = configString(volume, 'prefix');
       return prefixPath ? `${bucketName}/${prefixPath}` : bucketName;
     }
+    if (volume.type === 'sftp') {
+      const host = configString(volume, 'host');
+      const root = configString(volume, 'root');
+      return root ? `${host}:${root}` : host;
+    }
     return configString(volume, 'path');
   }
 
   function typeLabel(type: string): string {
-    return type === 's3' ? 'Amazon S3' : type === 'local' ? 'Local Storage' : type;
+    return type === 's3' ? 'Amazon S3' : type === 'sftp' ? 'SFTP / SSH' : type === 'local' ? 'Local Storage' : type;
   }
 </script>
 
@@ -387,7 +435,7 @@
 
   <div class="alert alert-info alert-soft text-sm">
     <HardDrive size={18} />
-    <span>Local storage and Amazon S3 (including S3-compatible providers such as MinIO, Cloudflare R2, DigitalOcean Spaces and Backblaze B2) are available. Other cloud and remote connectors can be added later without changing backup configurations.</span>
+    <span>Local storage, Amazon S3/S3-compatible, and SFTP volumes are available. Other cloud and remote connectors can be added later without changing backup configurations.</span>
   </div>
 </div>
 
@@ -407,6 +455,7 @@
       <select class="select select-bordered w-full" bind:value={volumeType} disabled={editing !== null}>
         <option value="local">Local Storage</option>
         <option value="s3">Amazon S3 / S3-compatible</option>
+        <option value="sftp">SFTP / SSH</option>
       </select>
     </label>
 
@@ -418,7 +467,7 @@
           Absolute directory on the server (or agent host). It must exist and be writable by the Databasement process.
         </span>
       </label>
-    {:else}
+    {:else if volumeType === 's3'}
       <div class="grid gap-4 sm:grid-cols-2">
         <label class="form-control w-full">
           <span class="label-text mb-1 block text-sm font-medium">Bucket</span>
@@ -493,6 +542,70 @@
           </label>
         </div>
       </details>
+    {:else if volumeType === 'sftp'}
+      <div class="grid gap-4 sm:grid-cols-2">
+        <label class="form-control w-full">
+          <span class="label-text mb-1 block text-sm font-medium">Host</span>
+          <input class="input input-bordered w-full font-mono text-sm" type="text" bind:value={sftpHost} placeholder="sftp.example.com" required maxlength="255" />
+        </label>
+        <label class="form-control w-full">
+          <span class="label-text mb-1 block text-sm font-medium">Port</span>
+          <input class="input input-bordered w-full font-mono text-sm" type="number" min="1" max="65535" bind:value={sftpPort} placeholder="22" />
+        </label>
+      </div>
+
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">Username</span>
+        <input class="input input-bordered w-full font-mono text-sm" type="text" bind:value={sftpUsername} placeholder="backup-user" required maxlength="255" />
+      </label>
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <label class="form-control w-full">
+          <span class="label-text mb-1 block text-sm font-medium">Password</span>
+          <input
+            class="input input-bordered w-full font-mono text-sm"
+            type="password"
+            bind:value={sftpPassword}
+            autocomplete="new-password"
+            maxlength="1000"
+            placeholder={editing ? 'Leave blank to keep the current password' : ''}
+          />
+        </label>
+        <label class="form-control w-full">
+          <span class="label-text mb-1 block text-sm font-medium">Private Key</span>
+          <textarea
+            class="input input-bordered w-full font-mono text-sm"
+            rows="6"
+            bind:value={sftpPrivateKey}
+            autocomplete="new-password"
+            maxlength="10000"
+            placeholder={editing ? 'Leave blank to keep the current private key' : ''}
+          ></textarea>
+        </label>
+      </div>
+
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">Key Passphrase (optional)</span>
+        <input
+          class="input input-bordered w-full font-mono text-sm"
+          type="password"
+          bind:value={sftpKeyPassphrase}
+          autocomplete="new-password"
+          maxlength="1000"
+        />
+      </label>
+
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">Root path</span>
+        <input class="input input-bordered w-full font-mono text-sm" type="text" bind:value={sftpRoot} placeholder="/" maxlength="500" />
+        <span class="mt-1 text-xs text-base-content/60">Absolute path on the remote server where backups will be stored (default: /).</span>
+      </label>
+
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">Timeout (seconds)</span>
+        <input class="input input-bordered w-full font-mono text-sm" type="number" min="1" max="300" bind:value={sftpTimeout} placeholder="10" />
+        <span class="mt-1 text-xs text-base-content/60">Connection timeout in seconds (default: 10).</span>
+      </label>
     {/if}
 
     <label class="form-control w-full">

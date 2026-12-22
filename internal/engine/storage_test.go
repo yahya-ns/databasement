@@ -246,17 +246,30 @@ func TestFilesystemFor(t *testing.T) {
 	if _, err := filesystemFor(VolumeConfig{Name: "local", Type: "local", Config: map[string]any{}}); err == nil {
 		t.Fatal("local volume without path should fail")
 	}
-	if _, err := filesystemFor(VolumeConfig{Name: "sftp", Type: "sftp"}); err == nil {
-		t.Fatal("unregistered volume type should be rejected")
+	sftpFS, err := filesystemFor(VolumeConfig{
+		Name: "sftp",
+		Type: "sftp",
+		Config: map[string]any{
+			"host": "example.com", "username": "user", "password": "pass",
+		},
+	})
+	if err != nil {
+		t.Fatalf("filesystemFor(sftp): %v", err)
+	}
+	if _, ok := sftpFS.(*sftpFilesystem); !ok {
+		t.Fatalf("filesystemFor(sftp) returned %T", sftpFS)
+	}
+	if _, err := filesystemFor(VolumeConfig{Name: "ftp", Type: "ftp"}); err == nil {
+		t.Fatal("ftp volume type should be rejected")
 	}
 	if _, err := filesystemFor(VolumeConfig{Name: "mystery", Type: "mystery"}); err == nil {
-		t.Fatal("unknown volume type should be rejected")
+		t.Fatal("mystery volume type should be rejected")
 	}
 }
 
 func TestPublicWrappersUseFactory(t *testing.T) {
 	ctx := context.Background()
-	vol := VolumeConfig{Name: "sftp", Type: "sftp"}
+	vol := VolumeConfig{Name: "ftp", Type: "ftp"}
 	if err := PutFile(ctx, vol, "a", "b"); err == nil {
 		t.Fatal("PutFile should reject unsupported volume type")
 	}
@@ -274,5 +287,89 @@ func TestPublicWrappersUseFactory(t *testing.T) {
 	}
 	if err := TestVolume(ctx, vol); err == nil {
 		t.Fatal("TestVolume should reject unsupported volume type")
+	}
+}
+
+func TestSftpFilesystemRejectsMissingCredentials(t *testing.T) {
+	vol := VolumeConfig{
+		Name:   "sftp",
+		Type:   "sftp",
+		Config: map[string]any{"host": "example.com", "username": "user"},
+	}
+	_, err := newSftpFilesystem(vol)
+	if err == nil {
+		t.Fatal("newSftpFilesystem should reject missing password and private_key")
+	}
+}
+
+func TestSftpFilesystemRejectsInvalidPort(t *testing.T) {
+	vol := VolumeConfig{
+		Name:   "sftp",
+		Type:   "sftp",
+		Config: map[string]any{"host": "example.com", "username": "user", "password": "pass", "port": 70000},
+	}
+	_, err := newSftpFilesystem(vol)
+	if err == nil {
+		t.Fatal("newSftpFilesystem should reject invalid port")
+	}
+}
+
+func TestSftpFilesystemRejectsInvalidTimeout(t *testing.T) {
+	vol := VolumeConfig{
+		Name:   "sftp",
+		Type:   "sftp",
+		Config: map[string]any{"host": "example.com", "username": "user", "password": "pass", "timeout": 0},
+	}
+	_, err := newSftpFilesystem(vol)
+	if err == nil {
+		t.Fatal("newSftpFilesystem should reject invalid timeout")
+	}
+}
+
+func TestSftpFilesystemRejectsPathTraversalInRoot(t *testing.T) {
+	vol := VolumeConfig{
+		Name:   "sftp",
+		Type:   "sftp",
+		Config: map[string]any{"host": "example.com", "username": "user", "password": "pass", "root": "../escape"},
+	}
+	_, err := newSftpFilesystem(vol)
+	if err == nil {
+		t.Fatal("newSftpFilesystem should reject path traversal in root")
+	}
+}
+
+func TestSftpFilesystemRejectsBothPasswordAndPrivateKey(t *testing.T) {
+	vol := VolumeConfig{
+		Name:   "sftp",
+		Type:   "sftp",
+		Config: map[string]any{"host": "example.com", "username": "user", "password": "pass", "private_key": "key"},
+	}
+	_, err := newSftpFilesystem(vol)
+	if err == nil {
+		t.Fatal("newSftpFilesystem should reject both password and private_key")
+	}
+}
+
+func TestSftpFilesystemRejectsEmptyHost(t *testing.T) {
+	vol := VolumeConfig{
+		Name:   "sftp",
+		Type:   "sftp",
+		Config: map[string]any{"username": "user", "password": "pass"},
+	}
+	_, err := newSftpFilesystem(vol)
+	if err == nil {
+		t.Fatal("newSftpFilesystem should reject empty host")
+	}
+}
+
+func TestSftpFilesystemRejectsEmptyUsername(t *testing.T) {
+	vol := VolumeConfig{
+		Name:   "sftp",
+		Type:   "sftp",
+		Config: map[string]any{"host": "example.com", "password": "pass"},
+	}
+	_, err := newSftpFilesystem(vol)
+	if err == nil {
+		t.Fatal("newSftpFilesystem should reject empty username")
 	}
 }

@@ -30,6 +30,8 @@ func filesystemFor(vol VolumeConfig) (Filesystem, error) {
 		return newLocalFilesystem(vol)
 	case string(model.VolumeS3):
 		return newS3Filesystem(vol)
+	case string(model.VolumeSFTP):
+		return newSftpFilesystem(vol)
 	default:
 		return nil, fmt.Errorf("volume type %q is not supported yet", vol.Type)
 	}

@@ -18,7 +18,7 @@ The original Laravel application stays at the repository root; everything for th
 - Organizations and roles (`admin`, `member`, `operator`, `viewer`, plus super admins), personal API tokens, session auth.
 - Fully embedded frontend (`web/dist` is compiled into the binary with `go:embed`).
 
-Only `local` storage volumes are supported at runtime at the moment. MySQL/PostgreSQL/MSSQL/MongoDB/Redis/Firebird dumps require the matching client binaries (`mysqldump`, `pg_dump`, etc.) on the machine running the job.
+Supported storage volumes are local, Amazon S3/S3-compatible (including MinIO, R2, Spaces and B2) and SFTP. MySQL/PostgreSQL/MSSQL/MongoDB/Redis/Firebird dumps require the matching client binaries (`mysqldump`, `pg_dump`, etc.) on the machine running the job.
 
 ## Requirements
 

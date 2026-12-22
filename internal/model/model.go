@@ -211,7 +211,9 @@ func (v VolumeType) SensitiveFields() []string {
 	switch v {
 	case VolumeS3:
 		return []string{"secret_access_key"}
-	case VolumeSFTP, VolumeFTP, VolumeSMB:
+	case VolumeSFTP:
+		return []string{"password", "private_key", "key_passphrase"}
+	case VolumeFTP, VolumeSMB:
 		return []string{"password"}
 	case VolumeAzure:
 		return []string{"account_key"}

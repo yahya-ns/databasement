@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -37,7 +38,7 @@ func validateVolumeInput(orgID string, existing *model.Volume, in *volumeInput) 
 		volType = string(model.VolumeLocal)
 	}
 	switch model.VolumeType(volType) {
-	case model.VolumeLocal, model.VolumeS3:
+	case model.VolumeLocal, model.VolumeS3, model.VolumeSFTP:
 	default:
 		return nil, &jobs.ValidationError{Message: fmt.Sprintf("Volume type %q is not supported at the moment.", volType)}
 	}
@@ -69,6 +70,26 @@ func validateVolumeInput(orgID string, existing *model.Volume, in *volumeInput) 
 		if err := normalizeS3Config(cfg); err != nil {
 			return nil, err
 		}
+	case model.VolumeSFTP:
+		if existing != nil {
+			// Blank sensitive fields are skipped by the merge loop above, so
+			// switching between password and private key auth would leave both
+			// credentials set. Drop the old one when the other is submitted.
+			submittedPassword, _ := in.Config["password"].(string)
+			submittedKey, _ := in.Config["private_key"].(string)
+			switch {
+			case strings.TrimSpace(submittedKey) != "" && strings.TrimSpace(submittedPassword) == "":
+				delete(cfg, "password")
+			case strings.TrimSpace(submittedPassword) != "" && strings.TrimSpace(submittedKey) == "":
+				delete(cfg, "private_key")
+				if p, _ := in.Config["key_passphrase"].(string); strings.TrimSpace(p) == "" {
+					delete(cfg, "key_passphrase")
+				}
+			}
+		}
+		if err := normalizeSftpConfig(cfg); err != nil {
+			return nil, err
+		}
 	}
 	vol := &model.Volume{
 		OrganizationID: orgID,
@@ -89,6 +110,175 @@ func isSensitiveField(volType model.VolumeType, key string) bool {
 		}
 	}
 	return false
+}
+
+func sftpConfigString(cfg map[string]any, key string) (string, error) {
+	raw, ok := cfg[key]
+	if !ok || raw == nil {
+		return "", nil
+	}
+	// Accept both string and integral number types (JSON decodes numbers as float64).
+	value := ""
+	switch v := raw.(type) {
+	case string:
+		value = v
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) {
+			return "", &jobs.ValidationError{Message: fmt.Sprintf("The %s field must be a whole number.", key)}
+		}
+		value = strconv.FormatFloat(v, 'f', 0, 64)
+	case int:
+		value = strconv.Itoa(v)
+	case int64:
+		value = strconv.FormatInt(v, 10)
+	default:
+		return "", &jobs.ValidationError{Message: fmt.Sprintf("The %s field must be a string or number.", key)}
+	}
+	return value, nil
+}
+
+func normalizeSftpConfig(cfg map[string]any) error {
+	host, err := sftpConfigString(cfg, "host")
+	if err != nil {
+		return err
+	}
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return &jobs.ValidationError{Message: "The host field is required."}
+	}
+	// Validate host is safe (no whitespace/control chars, simple hostname check)
+	if len(host) > 255 {
+		return &jobs.ValidationError{Message: "The host may not be greater than 255 characters."}
+	}
+	// Basic hostname validation: letters, digits, dots, colons, brackets, hyphens, underscores
+	for _, r := range host {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == ':' || r == '[' || r == ']' || r == '-' || r == '_') {
+			return &jobs.ValidationError{Message: "The host contains invalid characters."}
+		}
+	}
+	cfg["host"] = host
+
+	port, err := sftpConfigString(cfg, "port")
+	if err != nil {
+		return err
+	}
+	port = strings.TrimSpace(port)
+	if port == "" {
+		cfg["port"] = "22"
+	} else {
+		p, err := strconv.Atoi(port)
+		if err != nil {
+			return &jobs.ValidationError{Message: fmt.Sprintf("The port field must be an integer between 1 and 65535, got %q", port)}
+		}
+		if p < 1 || p > 65535 {
+			return &jobs.ValidationError{Message: fmt.Sprintf("The port field must be an integer between 1 and 65535, got %d", p)}
+		}
+		cfg["port"] = port
+	}
+
+	username, err := sftpConfigString(cfg, "username")
+	if err != nil {
+		return err
+	}
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return &jobs.ValidationError{Message: "The username field is required."}
+	}
+	if len(username) > 255 {
+		return &jobs.ValidationError{Message: "The username may not be greater than 255 characters."}
+	}
+	cfg["username"] = username
+
+	password, err := sftpConfigString(cfg, "password")
+	if err != nil {
+		return err
+	}
+	if len(password) > 1000 {
+		return &jobs.ValidationError{Message: "The password may not be greater than 1000 characters."}
+	}
+
+	privateKey, err := sftpConfigString(cfg, "private_key")
+	if err != nil {
+		return err
+	}
+	// Allow up to 10000 chars for private keys (RSA keys can be 1700-3300+ chars)
+	if len(privateKey) > 10000 {
+		return &jobs.ValidationError{Message: "The private_key may not be greater than 10000 characters."}
+	}
+
+	keyPassphrase, err := sftpConfigString(cfg, "key_passphrase")
+	if err != nil {
+		return err
+	}
+	if len(keyPassphrase) > 1000 {
+		return &jobs.ValidationError{Message: "The key_passphrase may not be greater than 1000 characters."}
+	}
+
+	root, err := sftpConfigString(cfg, "root")
+	if err != nil {
+		return err
+	}
+	root = strings.TrimSpace(root)
+	if root == "" {
+		cfg["root"] = "/"
+	} else {
+		if len(root) > 500 {
+			return &jobs.ValidationError{Message: "The root may not be greater than 500 characters."}
+		}
+		// Reject null bytes, carriage returns
+		if strings.ContainsRune(root, '\x00') || strings.ContainsRune(root, '\r') {
+			return &jobs.ValidationError{Message: "The root contains invalid characters."}
+		}
+		if strings.Contains(root, "..") {
+			return &jobs.ValidationError{Message: "The root must not contain path traversal sequences (..)."}
+
+		}
+		if strings.Contains(root, `\`) {
+			return &jobs.ValidationError{Message: "The root must not contain backslashes."}
+		}
+		cfg["root"] = root
+	}
+
+	timeout, err := sftpConfigString(cfg, "timeout")
+	if err != nil {
+		return err
+	}
+	timeout = strings.TrimSpace(timeout)
+	if timeout == "" {
+		cfg["timeout"] = "10"
+	} else {
+		t, err := strconv.Atoi(timeout)
+		if err != nil {
+			return &jobs.ValidationError{Message: fmt.Sprintf("The timeout field must be an integer between 1 and 300 seconds, got %q", timeout)}
+		}
+		if t < 1 || t > 300 {
+			return &jobs.ValidationError{Message: fmt.Sprintf("The timeout field must be an integer between 1 and 300 seconds, got %d", t)}
+		}
+		cfg["timeout"] = timeout
+	}
+
+	// Require exactly one of password or private_key (but not both)
+	if password == "" && privateKey == "" {
+		return &jobs.ValidationError{Message: "Either password or private_key must be provided."}
+	}
+	if password != "" && privateKey != "" {
+		return &jobs.ValidationError{Message: "Either password or private_key must be provided, but not both."}
+	}
+	if password != "" {
+		cfg["password"] = password
+		delete(cfg, "private_key")
+		delete(cfg, "key_passphrase")
+	} else {
+		cfg["private_key"] = privateKey
+		delete(cfg, "password")
+		if keyPassphrase == "" {
+			delete(cfg, "key_passphrase")
+		} else {
+			cfg["key_passphrase"] = keyPassphrase
+		}
+	}
+
+	return nil
 }
 
 func s3ConfigString(cfg map[string]any, key string) (string, error) {

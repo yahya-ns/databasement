@@ -6,6 +6,8 @@ package engine
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 
 	"databasement/internal/model"
@@ -126,6 +128,33 @@ func (v VolumeConfig) String(key string) string {
 	}
 	str, _ := v.Config[key].(string)
 	return str
+}
+
+// StringOrNumber reads a string or number field from the volume config.
+// This handles both string and numeric types (JSON decodes numbers as float64).
+func (v VolumeConfig) StringOrNumber(key string) (string, error) {
+	if v.Config == nil {
+		return "", nil
+	}
+	raw, ok := v.Config[key]
+	if !ok || raw == nil {
+		return "", nil
+	}
+	switch value := raw.(type) {
+	case string:
+		return value, nil
+	case float64:
+		if math.IsNaN(value) || math.IsInf(value, 0) || value != math.Trunc(value) {
+			return "", fmt.Errorf("field %q must be an integer", key)
+		}
+		return strconv.FormatFloat(value, 'f', 0, 64), nil
+	case int:
+		return strconv.Itoa(value), nil
+	case int64:
+		return strconv.FormatInt(value, 10), nil
+	default:
+		return "", fmt.Errorf("field %q must be a string or number", key)
+	}
 }
 
 // SnapshotRef describes a stored archive to download during restore.
