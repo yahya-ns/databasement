@@ -76,39 +76,39 @@
     <div class="space-y-4">
       <div class="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
         <div>
-          <div class="text-xs uppercase tracking-wide text-base-content/50">Status</div>
+          <div class="text-xs font-medium text-base-content/50">Status</div>
           <span class="badge badge-sm {jobStatusClass(job.status)}">{job.status}</span>
         </div>
         <div>
-          <div class="text-xs uppercase tracking-wide text-base-content/50">Kind</div>
+          <div class="text-xs font-medium text-base-content/50">Kind</div>
           <span class="badge badge-sm badge-outline">{job.kind}</span>
         </div>
         <div>
-          <div class="text-xs uppercase tracking-wide text-base-content/50">Trigger</div>
+          <div class="text-xs font-medium text-base-content/50">Trigger</div>
           <div>{job.trigger_source}</div>
         </div>
         <div>
-          <div class="text-xs uppercase tracking-wide text-base-content/50">Server</div>
+          <div class="text-xs font-medium text-base-content/50">Server</div>
           <div>{job.server_name || '—'}</div>
         </div>
         <div>
-          <div class="text-xs uppercase tracking-wide text-base-content/50">Database</div>
+          <div class="text-xs font-medium text-base-content/50">Database</div>
           <div class="break-all font-mono text-xs">{job.database_name || '(all)'}</div>
         </div>
         <div>
-          <div class="text-xs uppercase tracking-wide text-base-content/50">Duration</div>
+          <div class="text-xs font-medium text-base-content/50">Duration</div>
           <div>{formatDuration(job.duration_ms)}</div>
         </div>
         <div>
-          <div class="text-xs uppercase tracking-wide text-base-content/50">Created</div>
+          <div class="text-xs font-medium text-base-content/50">Created</div>
           <div>{formatDate(job.created_at)}</div>
         </div>
         <div>
-          <div class="text-xs uppercase tracking-wide text-base-content/50">Started</div>
+          <div class="text-xs font-medium text-base-content/50">Started</div>
           <div>{job.started_at ? formatDate(job.started_at) : '—'}</div>
         </div>
         <div>
-          <div class="text-xs uppercase tracking-wide text-base-content/50">Completed</div>
+          <div class="text-xs font-medium text-base-content/50">Completed</div>
           <div>{job.completed_at ? formatDate(job.completed_at) : '—'}</div>
         </div>
       </div>

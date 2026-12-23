@@ -28,7 +28,7 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#if open}
-  <div class="modal modal-open" role="dialog" aria-modal="true" aria-label={title}>
+  <div class="modal modal-open z-[100]" role="dialog" aria-modal="true" aria-label={title}>
     <div class="modal-box {sizeClass} max-h-[90vh] overflow-y-auto">
       <div class="mb-4 flex items-start justify-between gap-4">
         <h3 class="text-lg font-bold">{title}</h3>

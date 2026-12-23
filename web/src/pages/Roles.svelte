@@ -183,8 +183,8 @@
                             </span>
                           {/if}
                         </div>
-                        <div class="font-mono text-[11px] font-normal text-base-content/50">{role.name}</div>
-                        <div class="text-[11px] font-normal text-base-content/50">
+                        <div class="font-mono text-xs font-normal text-base-content/50">{role.name}</div>
+                        <div class="text-xs font-normal text-base-content/50">
                           {role.member_count} {role.member_count === 1 ? 'member' : 'members'}
                         </div>
                       </div>
@@ -225,7 +225,7 @@
             <tbody>
               {#each abilityGroups as group (group.label)}
                 <tr class="bg-base-200/60">
-                  <th colspan={roles.length + 1} class="text-xs font-semibold tracking-wide text-base-content/60 uppercase">
+                  <th colspan={roles.length + 1} class="text-xs font-semibold text-base-content/60">
                     {group.label}
                   </th>
                 </tr>
@@ -287,7 +287,7 @@
       <div class="text-sm font-medium">Abilities</div>
       {#each abilityGroups as group (group.label)}
         <div class="rounded-box border border-base-300 bg-base-200/40 p-3">
-          <div class="mb-2 text-xs font-semibold tracking-wide text-base-content/60 uppercase">{group.label}</div>
+          <div class="mb-2 text-xs font-semibold text-base-content/60">{group.label}</div>
           <div class="grid gap-2 sm:grid-cols-2">
             {#each group.abilities as ability (ability.name)}
               <label class="flex cursor-pointer items-start gap-2 rounded-box p-1 hover:bg-base-200">

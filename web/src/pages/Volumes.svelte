@@ -1,6 +1,7 @@
 <script lang="ts">
   import { FolderOpen, HardDrive, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from '@lucide/svelte';
   import Modal from '../components/Modal.svelte';
+  import PageHeader from '../components/PageHeader.svelte';
   import { api } from '../lib/api';
   import { formatBytes, formatDate } from '../lib/format';
   import { app } from '../lib/state.svelte';
@@ -373,22 +374,19 @@
 </script>
 
 <div class="space-y-6">
-  <div class="flex flex-wrap items-end justify-between gap-4">
-    <div>
-      <h1 class="text-2xl font-bold tracking-tight">Volumes</h1>
-      <p class="mt-1 text-sm text-base-content/60">Storage destinations where snapshot archives are written.</p>
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
-      <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
-        <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+  <PageHeader
+    title="Volumes"
+    description="Storage destinations where snapshot archives are written."
+  >
+    <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
+      <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+    </button>
+    {#if canManage}
+      <button type="button" class="btn btn-primary btn-sm" onclick={openCreate}>
+        <Plus size={15} /> Add volume
       </button>
-      {#if canManage}
-        <button type="button" class="btn btn-primary btn-sm" onclick={openCreate}>
-          <Plus size={15} /> Add volume
-        </button>
-      {/if}
-    </div>
-  </div>
+    {/if}
+  </PageHeader>
 
   {#if error}
     <div class="alert alert-error"><span>{error}</span></div>
@@ -430,7 +428,7 @@
             <tbody>
               {#each volumes as volume (volume.id)}
                 <tr class="hover">
-                  <td class="font-semibold">{volume.name}</td>
+                  <td class="font-semibold whitespace-nowrap">{volume.name}</td>
                   <td><span class="badge badge-outline badge-sm">{typeLabel(volume.type)}</span></td>
                   <td>
                     <span class="inline-flex max-w-[20rem] items-center gap-1.5 font-mono text-xs break-all text-base-content/80">
@@ -457,7 +455,7 @@
                           max="100"
                         ></progress>
                         {#if volume.config?.max_storage_notify_only === true}
-                          <span class="text-[11px] text-base-content/60">notify only</span>
+                          <span class="text-xs text-base-content/60">notify only</span>
                         {/if}
                       {/if}
                     </div>

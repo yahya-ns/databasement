@@ -14,6 +14,7 @@
     User,
   } from '@lucide/svelte';
   import Modal from '../components/Modal.svelte';
+  import PageHeader from '../components/PageHeader.svelte';
   import { api } from '../lib/api';
   import { copyText, formatDate, timeAgo } from '../lib/format';
   import { app } from '../lib/state.svelte';
@@ -224,10 +225,10 @@
 </script>
 
 <div class="space-y-6">
-  <div>
-    <h1 class="text-2xl font-bold tracking-tight">Settings</h1>
-    <p class="mt-1 text-sm text-base-content/60">Manage your profile, security, workspace and personal API tokens.</p>
-  </div>
+  <PageHeader
+    title="Settings"
+    description="Manage your profile, security, workspace and personal API tokens."
+  />
 
   <div class="grid gap-6 lg:grid-cols-2">
     <section class="card border border-base-300 bg-base-100 shadow-sm">

@@ -132,17 +132,17 @@
   {#if snapshot}
     <form onsubmit={submit} class="space-y-4">
       <div class="rounded-box bg-base-200/70 p-3 text-sm">
-        <div class="flex justify-between gap-2">
+        <div class="mt-1 flex justify-between gap-4">
           <span class="text-base-content/60">Database</span>
-          <span class="font-mono text-xs">{snapshot.database_name}</span>
+          <span class="min-w-0 truncate font-mono text-xs" title={snapshot.database_name}>{snapshot.database_name}</span>
         </div>
         <div class="mt-1 flex justify-between gap-2">
           <span class="text-base-content/60">Type</span>
           <span>{databaseTypeLabel(snapshot.database_type)}</span>
         </div>
-        <div class="mt-1 flex justify-between gap-2">
+        <div class="mt-1 flex justify-between gap-4">
           <span class="text-base-content/60">Snapshot</span>
-          <span class="font-mono text-xs">{snapshot.filename}</span>
+          <span class="min-w-0 truncate font-mono text-xs" title={snapshot.filename}>{snapshot.filename}</span>
         </div>
       </div>
 
@@ -215,9 +215,9 @@
       {/if}
 
       {#if preview?.can_force_database}
-        <label class="label cursor-pointer items-start justify-start gap-2">
-          <input type="checkbox" class="checkbox checkbox-sm" bind:checked={forceDatabase} />
-          <span>
+        <label class="flex cursor-pointer items-start gap-3">
+          <input type="checkbox" class="checkbox checkbox-sm mt-0.5" bind:checked={forceDatabase} />
+          <span class="min-w-0">
             <span class="block text-sm">Drop and recreate database before restore</span>
             <span class="block text-xs text-base-content/60">
               Only needed for a completely clean database. Existing tables not in the snapshot will be removed.
@@ -227,9 +227,9 @@
       {/if}
 
       {#if preview?.can_parallel_restore}
-        <label class="label cursor-pointer items-start justify-start gap-2">
-          <input type="checkbox" class="checkbox checkbox-sm" bind:checked={parallelRestore} />
-          <span>
+        <label class="flex cursor-pointer items-start gap-3">
+          <input type="checkbox" class="checkbox checkbox-sm mt-0.5" bind:checked={parallelRestore} />
+          <span class="min-w-0">
             <span class="block text-sm">Parallel restore (4 jobs)</span>
             <span class="block text-xs text-base-content/60">
               Faster for large custom-format snapshots. Leave off if extension tables reference each other.

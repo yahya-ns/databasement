@@ -12,6 +12,7 @@
     Terminal,
     XCircle,
   } from '@lucide/svelte';
+  import PageHeader from '../components/PageHeader.svelte';
   import { api } from '../lib/api';
   import {
     DATABASE_TYPE_LABELS,
@@ -431,13 +432,13 @@
 
 <div class="space-y-6">
   <div>
-    <button type="button" class="btn btn-ghost btn-xs mb-2 -ml-2 gap-1" onclick={() => navigate('/servers')}>
+    <button type="button" class="btn btn-ghost btn-xs mb-2 -ml-2 gap-1 text-base-content/60" onclick={() => navigate('/servers')}>
       <ArrowLeft size={14} /> Back to servers
     </button>
-    <h1 class="text-2xl font-bold tracking-tight">{isEdit ? 'Edit database server' : 'Add database server'}</h1>
-    <p class="mt-1 text-sm text-base-content/60">
-      {isEdit ? 'Update the connection details, backup configuration and retention for this server.' : 'Connect a database and configure how its backups are stored and retained.'}
-    </p>
+    <PageHeader
+      title={isEdit ? 'Edit database server' : 'Add database server'}
+      description={isEdit ? 'Update the connection details, backup configuration and retention for this server.' : 'Connect a database and configure how its backups are stored and retained.'}
+    />
   </div>
 
   {#if loadError}
@@ -628,7 +629,7 @@
                   <div>
                     <div class="font-medium">{testResult.success ? 'Connection successful' : 'Connection failed'}</div>
                     {#if testResult.message}<div class="text-xs opacity-80">{testResult.message}</div>{/if}
-                    {#if testResult.duration_ms}<div class="text-[11px] opacity-60">Took {testResult.duration_ms}ms</div>{/if}
+                    {#if testResult.duration_ms}<div class="text-xs opacity-60">Took {testResult.duration_ms}ms</div>{/if}
                   </div>
                 </div>
               {/if}
@@ -790,7 +791,7 @@
                         />
                         <span class="min-w-0">
                           <span class="block truncate text-sm font-medium">{volume.name}</span>
-                          <span class="block truncate text-[11px] text-base-content/50">
+                          <span class="block truncate text-xs text-base-content/50">
                             {volume.type} · {formatBytes(volume.used_bytes)} used
                           </span>
                         </span>

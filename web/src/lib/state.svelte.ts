@@ -150,18 +150,43 @@ class AppState {
     pending?.resolve(ok);
   }
 
-  toggleTheme(): void {
-    this.theme = this.theme === 'dark' ? 'light' : 'dark';
+  setTheme(theme: 'light' | 'dark'): void {
+    this.theme = theme;
     try {
-      localStorage.setItem('ds-theme', this.theme);
+      localStorage.setItem('ds-theme', theme);
     } catch {
       // Ignore storage errors (private mode).
     }
     this.applyTheme();
   }
 
+  toggleTheme(): void {
+    this.setTheme(this.theme === 'dark' ? 'light' : 'dark');
+  }
+
+  /** Follows the OS preference while the user has not picked a theme. */
+  watchSystemTheme(): () => void {
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (!media) {
+      return () => {};
+    }
+    const onChange = (event: MediaQueryListEvent) => {
+      try {
+        if (localStorage.getItem('ds-theme')) {
+          return;
+        }
+      } catch {
+        // Storage blocked: keep following the system preference.
+      }
+      this.theme = event.matches ? 'dark' : 'light';
+      this.applyTheme();
+    };
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }
+
   applyTheme(): void {
-    document.documentElement.setAttribute('data-theme', this.theme === 'dark' ? 'dim' : 'light');
+    document.documentElement.setAttribute('data-theme', this.theme === 'dark' ? 'databasement-dark' : 'databasement');
   }
 }
 

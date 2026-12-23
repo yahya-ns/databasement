@@ -11,6 +11,7 @@
     RefreshCw,
     ShieldCheck,
   } from '@lucide/svelte';
+  import PageHeader from '../components/PageHeader.svelte';
   import { api } from '../lib/api';
   import {
     databaseTypeLabel,
@@ -80,33 +81,30 @@
 </script>
 
 <div class="space-y-6">
-  <div class="flex flex-wrap items-end justify-between gap-4">
-    <div>
-      <h1 class="text-2xl font-bold tracking-tight">Dashboard</h1>
-      <p class="mt-1 text-sm text-base-content/60">Overview of backups, storage and recent activity in this organization.</p>
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
-      {#if app.can('manage-backup-settings')}
-        <button type="button" class="btn btn-ghost btn-sm" onclick={verifyFiles} disabled={verifying}>
-          {#if verifying}
-            <span class="loading loading-spinner loading-xs"></span>
-          {:else}
-            <ShieldCheck size={15} />
-          {/if}
-          Verify files
-        </button>
-      {/if}
-      <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
-        <RefreshCw size={15} class={loading ? 'animate-spin' : ''} />
-        Refresh
+  <PageHeader
+    title="Dashboard"
+    description="Overview of backups, storage and recent activity in this organization."
+  >
+    {#if app.can('manage-backup-settings')}
+      <button type="button" class="btn btn-ghost btn-sm" onclick={verifyFiles} disabled={verifying}>
+        {#if verifying}
+          <span class="loading loading-spinner loading-xs"></span>
+        {:else}
+          <ShieldCheck size={15} />
+        {/if}
+        Verify files
       </button>
-      {#if app.can('manage-database-servers')}
-        <a class="btn btn-primary btn-sm" href="/servers/new" onclick={(e) => { e.preventDefault(); navigate('/servers/new'); }}>
-          <Plus size={15} /> Add database server
-        </a>
-      {/if}
-    </div>
-  </div>
+    {/if}
+    <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
+      <RefreshCw size={15} class={loading ? 'animate-spin' : ''} />
+      Refresh
+    </button>
+    {#if app.can('manage-database-servers')}
+      <a class="btn btn-primary btn-sm" href="/servers/new" onclick={(e) => { e.preventDefault(); navigate('/servers/new'); }}>
+        <Plus size={15} /> Add database server
+      </a>
+    {/if}
+  </PageHeader>
 
   {#if error}
     <div class="alert alert-error"><span>{error}</span></div>
@@ -166,21 +164,29 @@
             <p class="text-xs text-base-content/60">Jobs per day over the last {chart.length || 14} days ({totalJobs} total)</p>
           </div>
         </div>
-        <div class="mt-2 flex h-44 items-end gap-1.5 sm:gap-2">
-          {#each chart as point (point.date)}
-            <div class="group flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
-              <div class="text-[10px] font-medium text-base-content/60 opacity-0 transition group-hover:opacity-100">
-                {point.count}
+        {#if totalJobs === 0}
+          <div class="mt-3 flex h-44 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-base-300 bg-base-200/40 text-center">
+            <Activity size={22} class="text-base-content/35" />
+            <p class="text-sm font-medium text-base-content/70">No backup activity yet</p>
+            <p class="text-xs text-base-content/50">Run a backup or schedule one and job volume will show up here.</p>
+          </div>
+        {:else}
+          <div class="mt-2 flex h-44 items-end gap-1.5 border-b border-base-300 sm:gap-2">
+            {#each chart as point (point.date)}
+              <div class="group flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
+                <div class="text-xs font-medium text-base-content/60 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                  {point.count}
+                </div>
+                <div
+                  class="w-full rounded-t-md bg-primary/75 transition-colors duration-150 group-hover:bg-primary"
+                  style="height: {barHeight(point)}"
+                  title="{point.date}: {point.count} job(s), {formatBytes(point.bytes)}"
+                ></div>
+                <div class="w-full truncate pb-1 text-center text-xs text-base-content/45 tabular-nums">{point.date.slice(5)}</div>
               </div>
-              <div
-                class="w-full rounded-t-md bg-primary/80 transition group-hover:bg-primary"
-                style="height: {barHeight(point)}"
-                title="{point.date}: {point.count} job(s), {formatBytes(point.bytes)}"
-              ></div>
-              <div class="w-full truncate text-center text-[10px] text-base-content/50">{point.date.slice(5)}</div>
-            </div>
-          {/each}
-        </div>
+            {/each}
+          </div>
+        {/if}
       </div>
     </div>
 
@@ -211,7 +217,7 @@
                     <tr>
                       <td>
                         <div class="font-mono text-xs">{snap.database_name}</div>
-                        <div class="text-[11px] text-base-content/50">{databaseTypeLabel(snap.database_type)}</div>
+                        <div class="text-xs text-base-content/50">{databaseTypeLabel(snap.database_type)}</div>
                       </td>
                       <td class="text-xs">{snap.server_name || '—'}</td>
                       <td class="text-xs">

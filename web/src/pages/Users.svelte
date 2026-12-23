@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Copy, Mail, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, UserPlus, Users } from '@lucide/svelte';
   import Modal from '../components/Modal.svelte';
+  import PageHeader from '../components/PageHeader.svelte';
   import { api } from '../lib/api';
   import { initials } from '../lib/format';
   import { app } from '../lib/state.svelte';
@@ -233,24 +234,16 @@
 </script>
 
 <div class="space-y-6">
-  <div class="flex flex-wrap items-end justify-between gap-4">
-    <div>
-      <h1 class="text-2xl font-bold tracking-tight">Users</h1>
-      <p class="mt-1 text-sm text-base-content/60">
-        People with access to <span class="font-medium text-base-content/80">{app.orgName || 'this organization'}</span> and their roles.
-      </p>
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
-      <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
-        <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+  <PageHeader title="Users" description={`People with access to ${app.orgName || 'this organization'} and their roles.`}>
+    <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
+      <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+    </button>
+    {#if canManage}
+      <button type="button" class="btn btn-primary btn-sm" onclick={openCreate}>
+        <Plus size={15} /> Add user
       </button>
-      {#if canManage}
-        <button type="button" class="btn btn-primary btn-sm" onclick={openCreate}>
-          <Plus size={15} /> Add user
-        </button>
-      {/if}
-    </div>
-  </div>
+    {/if}
+  </PageHeader>
 
   {#if error}
     <div class="alert alert-error"><span>{error}</span></div>
@@ -291,7 +284,7 @@
                 <tr class="hover">
                   <td>
                     <div class="flex items-center gap-3">
-                      <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-bold text-primary">
+                      <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
                         {initials(user.name)}
                       </div>
                       <div class="min-w-0">
@@ -450,10 +443,10 @@
         {#each roles as info (info.name)}
           <div class="rounded-box border border-base-300 bg-base-200/40 p-3">
             <div class="text-sm font-semibold capitalize">{info.label}</div>
-            <div class="mt-0.5 font-mono text-[11px] text-base-content/50">{info.name}</div>
+            <div class="mt-0.5 font-mono text-xs text-base-content/50">{info.name}</div>
             <div class="mt-2 flex flex-wrap gap-1">
               {#if info.abilities.length === 0}
-                <span class="text-[11px] text-base-content/50">Read-only access</span>
+                <span class="text-xs text-base-content/50">Read-only access</span>
               {:else}
                 {#each info.abilities as ability (ability)}
                   <span class="badge badge-ghost badge-xs">{abilityLabels.get(ability) ?? ability}</span>
@@ -494,7 +487,7 @@
       {#if selectedRole}
         <div class="mt-2 flex flex-wrap gap-1">
           {#if selectedRole.abilities.length === 0}
-            <span class="text-[11px] text-base-content/50">This role can view resources but cannot make changes.</span>
+            <span class="text-xs text-base-content/50">This role can view resources but cannot make changes.</span>
           {:else}
             {#each selectedRole.abilities as ability (ability)}
               <span class="badge badge-ghost badge-xs">{abilityLabels.get(ability) ?? ability}</span>
@@ -513,7 +506,7 @@
       </div>
       {#each abilityGroups as group (group.label)}
         <div class="rounded-box border border-base-300 bg-base-200/40 p-3">
-          <div class="mb-2 text-xs font-semibold tracking-wide text-base-content/60 uppercase">{group.label}</div>
+          <div class="mb-2 text-xs font-semibold text-base-content/60">{group.label}</div>
           <div class="grid gap-2 sm:grid-cols-2">
             {#each group.abilities as ability (ability.name)}
               <label class="flex cursor-pointer items-start gap-2 rounded-box p-1 hover:bg-base-200">

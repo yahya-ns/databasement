@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { ArrowRight, Building2, Database, Mail, User } from '@lucide/svelte';
+  import { ArrowRight, Building2, Database, Mail, Moon, Sun, User } from '@lucide/svelte';
   import { api } from '../lib/api';
   import { navigate, router } from '../lib/router.svelte';
   import { app } from '../lib/state.svelte';
@@ -234,18 +234,37 @@
   );
 </script>
 
-<div class="relative flex min-h-screen items-center justify-center overflow-hidden bg-base-200 p-4">
-  <div class="relative z-10 w-full max-w-md">
-    <div class="mb-6 flex flex-col items-center text-center">
-      <div class="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-content shadow-lg">
-        <Database size={30} />
-      </div>
-      <h1 class="text-2xl font-bold tracking-tight">{title}</h1>
-      <p class="mt-1 text-sm text-base-content/60">{subtitle}</p>
+<div class="login-shell relative flex min-h-screen flex-col overflow-hidden bg-base-200">
+  <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_15%_10%,color-mix(in_oklab,var(--color-primary)_14%,transparent),transparent_38%),radial-gradient(circle_at_85%_90%,color-mix(in_oklab,var(--color-accent)_12%,transparent),transparent_36%)]" aria-hidden="true"></div>
+  <header class="relative z-10 flex items-center justify-between px-5 py-4 md:px-8">
+    <div class="flex items-center gap-2.5">
+      <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-content shadow-sm">
+        <Database size={17} />
+      </span>
+      <span class="text-sm font-bold tracking-tight">Databasement</span>
     </div>
+    <button
+      type="button"
+      class="btn btn-ghost btn-sm gap-2 text-base-content/70"
+      onclick={() => app.toggleTheme()}
+      aria-label={app.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+    >
+      {#if app.theme === 'dark'}<Sun size={16} /> Light{:else}<Moon size={16} /> Dark{/if}
+    </button>
+  </header>
 
-    <div class="card border border-base-300 bg-base-100 shadow-xl">
-      <div class="card-body gap-4">
+  <div class="relative z-10 flex flex-1 items-center justify-center p-4 pb-10">
+    <div class="page-enter w-full max-w-[26rem]">
+      <div class="mb-6 flex flex-col items-center text-center">
+        <div class="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-content shadow-md">
+          <Database size={28} />
+        </div>
+        <h1 class="page-title">{title}</h1>
+        <p class="mt-1.5 max-w-xs text-sm text-base-content/62">{subtitle}</p>
+      </div>
+
+      <div class="card border border-base-300/80 bg-base-100 shadow-xl shadow-base-content/5">
+        <div class="card-body gap-5 p-6">
         {#if error}
           <div class="alert alert-error alert-soft text-sm"><span>{error}</span></div>
         {/if}
@@ -379,8 +398,8 @@
                 <input class="input input-bordered w-full" type="password" bind:value={passwordConfirmation} placeholder="Repeat the password" autocomplete="new-password" minlength="8" required />
               </label>
             {:else}
-              <div class="text-right">
-                <button type="button" class="link text-sm" onclick={() => navigate('/forgot-password')}>Forgot your password?</button>
+              <div class="flex justify-end">
+                <button type="button" class="link link-hover text-xs font-medium text-primary" onclick={() => navigate('/forgot-password')}>Forgot your password?</button>
               </div>
             {/if}
             <button type="submit" class="btn btn-primary mt-1 w-full" disabled={submitting}>
@@ -394,10 +413,12 @@
           </form>
         {/if}
       </div>
-    </div>
+      </div>
 
-    <p class="mt-6 text-center text-xs text-base-content/50">
-      Databasement{#if app.version} · v{app.version}{/if}
-    </p>
+      <p class="mt-6 flex items-center justify-center gap-1.5 text-center text-xs text-base-content/50 tabular-nums">
+        <span>Databasement</span>
+        {#if app.version}<span aria-hidden="true">&middot;</span><span>v{app.version}</span>{/if}
+      </p>
+    </div>
   </div>
 </div>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Bell, Cog, RefreshCw, Save, ShieldCheck, Timer } from '@lucide/svelte';
+  import PageHeader from '../components/PageHeader.svelte';
   import { api } from '../lib/api';
   import { app } from '../lib/state.svelte';
   import Notifications from './Notifications.svelte';
@@ -120,23 +121,20 @@
 </script>
 
 <div class="space-y-6">
-  <div class="flex flex-wrap items-end justify-between gap-4">
-    <div>
-      <h1 class="text-2xl font-bold tracking-tight">Configuration</h1>
-      <p class="mt-1 text-sm text-base-content/60">Application-wide configuration and runtime settings.</p>
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
-      <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
-        <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
-      </button>
-    </div>
-  </div>
+  <PageHeader
+    title="Configuration"
+    description="Application-wide configuration and runtime settings."
+  >
+    <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
+      <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+    </button>
+  </PageHeader>
 
-  <div role="tablist" class="tabs tabs-border">
+  <div role="tablist" class="tabs tabs-box w-full justify-start overflow-x-auto bg-base-100 p-1 shadow-sm sm:w-fit">
     <button
       type="button"
       role="tab"
-      class="tab gap-2 {activeTab === 'application' ? 'tab-active' : ''}"
+      class="tab gap-2 rounded-lg px-3.5 py-2 text-sm font-medium {activeTab === 'application' ? 'tab-active' : ''}"
       aria-selected={activeTab === 'application'}
       onclick={() => (activeTab = 'application')}
     >
@@ -145,7 +143,7 @@
     <button
       type="button"
       role="tab"
-      class="tab gap-2 {activeTab === 'backup' ? 'tab-active' : ''}"
+      class="tab gap-2 rounded-lg px-3.5 py-2 text-sm font-medium {activeTab === 'backup' ? 'tab-active' : ''}"
       aria-selected={activeTab === 'backup'}
       onclick={() => (activeTab = 'backup')}
     >
@@ -154,7 +152,7 @@
     <button
       type="button"
       role="tab"
-      class="tab gap-2 {activeTab === 'notifications' ? 'tab-active' : ''}"
+      class="tab gap-2 rounded-lg px-3.5 py-2 text-sm font-medium {activeTab === 'notifications' ? 'tab-active' : ''}"
       aria-selected={activeTab === 'notifications'}
       onclick={() => (activeTab = 'notifications')}
     >
@@ -163,7 +161,7 @@
     <button
       type="button"
       role="tab"
-      class="tab gap-2 {activeTab === 'roles' ? 'tab-active' : ''}"
+      class="tab gap-2 rounded-lg px-3.5 py-2 text-sm font-medium {activeTab === 'roles' ? 'tab-active' : ''}"
       aria-selected={activeTab === 'roles'}
       onclick={() => (activeTab = 'roles')}
     >
@@ -225,7 +223,7 @@
 
         <div class="flex items-start justify-between gap-4 rounded-box border border-base-300 bg-base-200/40 p-4">
           <div class="min-w-0">
-            <label for="adminer-enabled" class="text-sm font-medium">Database Browser</label>
+            <label for="adminer-enabled" class="text-sm font-medium">Database browser</label>
             <p class="mt-1 text-xs text-base-content/60">
               Enable the built-in Adminer database browser for viewing and managing database contents. Access is also
               controlled by the "Use Adminer" ability on each role.

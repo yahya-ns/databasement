@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { Ban, ListChecks, RefreshCw, ScrollText } from '@lucide/svelte';
   import JobLogsModal from '../components/JobLogsModal.svelte';
+  import PageHeader from '../components/PageHeader.svelte';
   import { api } from '../lib/api';
   import { formatDate, formatDuration, jobStatusClass, timeAgo } from '../lib/format';
   import { app } from '../lib/state.svelte';
@@ -89,20 +90,19 @@
 </script>
 
 <div class="space-y-6">
-  <div class="flex flex-wrap items-end justify-between gap-4">
-    <div>
-      <h1 class="text-2xl font-bold tracking-tight">Jobs</h1>
-      <p class="mt-1 text-sm text-base-content/60">
-        Backup, restore and discovery jobs for this organization.
-        {#if activeCount > 0}
-          <span class="ml-1 inline-flex items-center gap-1 text-info"><span class="loading loading-spinner loading-xs"></span> {activeCount} active</span>
-        {/if}
-      </p>
-    </div>
+  <PageHeader
+    title="Jobs"
+    description="Backup, restore and discovery jobs for this organization."
+  >
+    {#if activeCount > 0}
+      <span class="inline-flex items-center gap-1.5 text-sm font-medium text-info">
+        <span class="loading loading-spinner loading-xs"></span> {activeCount} active
+      </span>
+    {/if}
     <button type="button" class="btn btn-ghost btn-sm" onclick={() => load(true)} disabled={refreshing}>
       <RefreshCw size={15} class={refreshing ? 'animate-spin' : ''} /> Refresh
     </button>
-  </div>
+  </PageHeader>
 
   {#if error}
     <div class="alert alert-error"><span>{error}</span></div>
@@ -166,7 +166,7 @@
                   <td>
                     <div class="max-w-[14rem] truncate font-mono text-xs" title={job.database_name}>{job.database_name || '(all)'}</div>
                     {#if job.error_message}
-                      <div class="max-w-[16rem] truncate text-[11px] text-error" title={job.error_message}>{job.error_message}</div>
+                      <div class="max-w-[16rem] truncate text-xs text-error" title={job.error_message}>{job.error_message}</div>
                     {/if}
                   </td>
                   <td class="text-xs">{job.server_name || '—'}</td>
@@ -177,13 +177,13 @@
                       {/if}
                       {job.status}
                     </span>
-                    {#if job.attempts > 1}<div class="mt-0.5 text-[10px] text-base-content/50">attempt {job.attempts}</div>{/if}
+                    {#if job.attempts > 1}<div class="mt-0.5 text-xs text-base-content/50">attempt {job.attempts}</div>{/if}
                   </td>
                   <td class="text-xs">{job.trigger_source || 'manual'}</td>
                   <td class="text-xs">{formatDuration(job.duration_ms)}</td>
                   <td class="text-xs whitespace-nowrap">
                     <div>{timeAgo(job.created_at)}</div>
-                    <div class="text-[11px] text-base-content/50">{formatDate(job.created_at)}</div>
+                    <div class="text-xs text-base-content/50">{formatDate(job.created_at)}</div>
                   </td>
                   <td>
                     <div class="flex justify-end gap-1">

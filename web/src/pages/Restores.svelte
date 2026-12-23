@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { History, RefreshCw, RotateCcw, Ban } from '@lucide/svelte';
   import RestoreModal from '../components/RestoreModal.svelte';
+  import PageHeader from '../components/PageHeader.svelte';
   import { api } from '../lib/api';
   import { formatDate, formatDuration, jobStatusClass, timeAgo } from '../lib/format';
   import { app } from '../lib/state.svelte';
@@ -119,15 +120,14 @@
 </script>
 
 <div class="space-y-6">
-  <div class="flex flex-wrap items-end justify-between gap-4">
-    <div>
-      <h1 class="text-2xl font-bold tracking-tight">Restores</h1>
-      <p class="mt-1 text-sm text-base-content/60">Restore history and options for this organization.</p>
-    </div>
+  <PageHeader
+    title="Restores"
+    description="Restore history and options for this organization."
+  >
     <button type="button" class="btn btn-ghost btn-sm" onclick={() => load(true)} disabled={refreshing}>
       <RefreshCw size={15} class={refreshing ? 'animate-spin' : ''} /> Refresh
     </button>
-  </div>
+  </PageHeader>
 
   {#if error}
     <div class="alert alert-error"><span>{error}</span></div>
@@ -187,11 +187,11 @@
                 <tr class="hover">
                   <td>
                     <div class="font-mono text-xs">{restore.snapshot_database_name || '—'}</div>
-                    <div class="text-[11px] text-base-content/50">{restore.snapshot_database_type} · {restore.snapshot_filename || restore.snapshot_id || 'deleted'}</div>
+                    <div class="text-xs text-base-content/50">{restore.snapshot_database_type} · {restore.snapshot_filename || restore.snapshot_id || 'deleted'}</div>
                   </td>
                   <td>
                     <div class="text-xs">{restore.target_server_name || '—'}</div>
-                    <div class="font-mono text-[11px] text-base-content/60 break-all">{restore.target_database}</div>
+                    <div class="font-mono text-xs text-base-content/60 break-all">{restore.target_database}</div>
                   </td>
                   <td>
                     <div class="flex flex-wrap gap-1">
@@ -212,12 +212,12 @@
                   <td>
                     <span class="badge badge-sm {jobStatusClass(restore.status)}">{restore.status}</span>
                     {#if restore.error_message}
-                      <div class="mt-1 max-w-[16rem] truncate text-[11px] text-error" title={restore.error_message}>{restore.error_message}</div>
+                      <div class="mt-1 max-w-[16rem] truncate text-xs text-error" title={restore.error_message}>{restore.error_message}</div>
                     {/if}
                   </td>
                   <td class="text-xs whitespace-nowrap">
                     <div>{formatDate(restore.started_at || restore.created_at)}</div>
-                    <div class="text-[11px] text-base-content/50">{timeAgo(restore.created_at)}</div>
+                    <div class="text-xs text-base-content/50">{timeAgo(restore.created_at)}</div>
                   </td>
                   <td class="text-xs">{formatDuration(restore.duration_ms)}</td>
                   <td class="text-xs">{restore.triggered_by_name || 'system'}</td>

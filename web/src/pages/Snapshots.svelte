@@ -13,6 +13,7 @@
     Trash2,
   } from '@lucide/svelte';
   import Modal from '../components/Modal.svelte';
+  import PageHeader from '../components/PageHeader.svelte';
   import RestoreModal from '../components/RestoreModal.svelte';
   import { api } from '../lib/api';
   import {
@@ -272,27 +273,24 @@
 </script>
 
 <div class="space-y-6">
-  <div class="flex flex-wrap items-end justify-between gap-4">
-    <div>
-      <h1 class="text-2xl font-bold tracking-tight">Snapshots</h1>
-      <p class="mt-1 text-sm text-base-content/60">Every backup archive stored by this organization.</p>
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
-      {#if canVerify}
-        <button type="button" class="btn btn-ghost btn-sm" onclick={verifyFiles} disabled={verifying}>
-          {#if verifying}
-            <span class="loading loading-spinner loading-xs"></span>
-          {:else}
-            <ShieldCheck size={15} />
-          {/if}
-          Verify files
-        </button>
-      {/if}
-      <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
-        <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+  <PageHeader
+    title="Snapshots"
+    description="Every backup archive stored by this organization."
+  >
+    {#if canVerify}
+      <button type="button" class="btn btn-ghost btn-sm" onclick={verifyFiles} disabled={verifying}>
+        {#if verifying}
+          <span class="loading loading-spinner loading-xs"></span>
+        {:else}
+          <ShieldCheck size={15} />
+        {/if}
+        Verify files
       </button>
-    </div>
-  </div>
+    {/if}
+    <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
+      <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+    </button>
+  </PageHeader>
 
   {#if error}
     <div class="alert alert-error"><span>{error}</span></div>
@@ -301,8 +299,8 @@
   <div class="card border border-base-300 bg-base-100 shadow-sm">
     <div class="card-body p-0">
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300 p-4">
-        <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-          <label class="input input-bordered input-sm flex w-full max-w-xs items-center gap-2">
+        <div class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <label class="input input-bordered input-sm flex w-full items-center gap-2 sm:w-64">
             <Search size={15} class="text-base-content/50" />
             <input
               type="search"
@@ -311,19 +309,19 @@
               bind:value={search}
             />
           </label>
-          <select class="select select-bordered select-sm w-full max-w-[14rem]" bind:value={serverFilter} aria-label="Filter by server">
+          <select class="select select-bordered select-sm w-full sm:w-44" bind:value={serverFilter} aria-label="Filter by server">
             <option value="">All servers</option>
             {#each servers as server (server.id)}
               <option value={server.id}>{server.name}</option>
             {/each}
           </select>
-          <select class="select select-bordered select-sm w-full max-w-[12rem]" bind:value={fileFilter} aria-label="Filter by file status">
+          <select class="select select-bordered select-sm w-full sm:w-40" bind:value={fileFilter} aria-label="Filter by file status">
             <option value="">All files</option>
             <option value="missing">File missing</option>
             <option value="present">Files present</option>
           </select>
         </div>
-        <div class="text-xs text-base-content/50">
+        <div class="text-xs whitespace-nowrap text-base-content/50">
           {snapshots.length} snapshot{snapshots.length === 1 ? '' : 's'} · {formatBytes(totalBytes)}
         </div>
       </div>
@@ -434,8 +432,8 @@
                   </td>
                   <td class="text-xs">{snap.server_name || '—'}</td>
                   <td>
-                    <div class="max-w-[16rem] truncate font-mono text-[11px]" title={snap.filename}>{snap.filename}</div>
-                    <div class="text-[11px] text-base-content/50">
+                    <div class="max-w-[16rem] truncate font-mono text-xs" title={snap.filename}>{snap.filename}</div>
+                    <div class="text-xs text-base-content/50">
                       {formatBytes(snap.file_size)} · {snap.compression_type || 'gzip'}
                     </div>
                     {#if snap.files?.some((file) => file.error)}
@@ -453,7 +451,7 @@
                   <td><span class="badge badge-ghost badge-xs">{snap.method || 'manual'}</span></td>
                   <td class="text-xs whitespace-nowrap">
                     <div>{formatDate(snap.created_at)}</div>
-                    <div class="text-[11px] text-base-content/50">{timeAgo(snap.created_at)}</div>
+                    <div class="text-xs text-base-content/50">{timeAgo(snap.created_at)}</div>
                   </td>
                   <td class="max-w-[12rem]">
                     {#if snap.comment}

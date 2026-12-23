@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Database, Pencil, Play, Plus, RefreshCw, Search, Trash2 } from '@lucide/svelte';
+  import PageHeader from '../components/PageHeader.svelte';
   import { api } from '../lib/api';
   import { databaseTypeLabel, formatBytes, timeAgo } from '../lib/format';
   import { navigate } from '../lib/router.svelte';
@@ -90,22 +91,19 @@
 </script>
 
 <div class="space-y-6">
-  <div class="flex flex-wrap items-end justify-between gap-4">
-    <div>
-      <h1 class="text-2xl font-bold tracking-tight">Database Servers</h1>
-      <p class="mt-1 text-sm text-base-content/60">Manage database connections and their backup configuration.</p>
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
-      <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
-        <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+  <PageHeader
+    title="Database servers"
+    description="Manage database connections and their backup configuration."
+  >
+    <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
+      <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+    </button>
+    {#if canManage}
+      <button type="button" class="btn btn-primary btn-sm" onclick={() => navigate('/servers/new')}>
+        <Plus size={15} /> Add database server
       </button>
-      {#if canManage}
-        <button type="button" class="btn btn-primary btn-sm" onclick={() => navigate('/servers/new')}>
-          <Plus size={15} /> Add database server
-        </button>
-      {/if}
-    </div>
-  </div>
+    {/if}
+  </PageHeader>
 
   {#if error}
     <div class="alert alert-error"><span>{error}</span></div>
@@ -180,7 +178,7 @@
                   <td><span class="badge badge-outline badge-sm">{databaseTypeLabel(server.database_type)}</span></td>
                   <td>
                     <div class="font-mono text-xs break-all">{connectionLine(server)}</div>
-                    {#if server.username}<div class="text-[11px] text-base-content/50">{server.username}</div>{/if}
+                    {#if server.username}<div class="text-xs text-base-content/50">{server.username}</div>{/if}
                   </td>
                   <td>
                     {#if server.agent_id}
@@ -203,7 +201,7 @@
                         {/if}
                       </div>
                       {#if server.backup.schedule}
-                        <div class="mt-1 text-[11px] text-base-content/50">Schedule: {server.backup.schedule.name}</div>
+                        <div class="mt-1 text-xs text-base-content/50">Schedule: {server.backup.schedule.name}</div>
                       {/if}
                     {:else}
                       <span class="text-xs text-base-content/40">—</span>
@@ -212,11 +210,11 @@
                   <td>
                     <div class="text-sm font-medium">{server.snapshot_count}</div>
                     {#if server.latest_snapshot}
-                      <div class="text-[11px] whitespace-nowrap text-base-content/50">
+                      <div class="text-xs whitespace-nowrap text-base-content/50">
                         {timeAgo(server.latest_snapshot.created_at)} · {formatBytes(server.latest_snapshot.file_size)}
                       </div>
                     {:else}
-                      <div class="text-[11px] text-base-content/40">No snapshots</div>
+                      <div class="text-xs text-base-content/40">No snapshots</div>
                     {/if}
                   </td>
                   <td>

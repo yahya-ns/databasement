@@ -1,16 +1,24 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="databasement">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <title>Databasement</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d6a8f'/%3E%3Cpath d='M8 11c0-2 3.6-3.5 8-3.5s8 1.5 8 3.5-3.6 3.5-8 3.5S8 13 8 11Zm0 5c0 2 3.6 3.5 8 3.5s8-1.5 8-3.5v5c0 2-3.6 3.5-8 3.5S8 23 8 21v-5Z' fill='white'/%3E%3C/svg%3E"
+    />
     <script>
       (function () {
         try {
           var saved = localStorage.getItem('ds-theme');
           var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
-          document.documentElement.setAttribute('data-theme', dark ? 'dim' : 'light');
-        } catch (e) {}
+          document.documentElement.setAttribute('data-theme', dark ? 'databasement-dark' : 'databasement');
+        } catch (e) {
+          var dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          document.documentElement.setAttribute('data-theme', dark ? 'databasement-dark' : 'databasement');
+        }
       })();
     </script>
   </head>

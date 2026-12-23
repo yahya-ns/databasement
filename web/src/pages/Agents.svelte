@@ -11,6 +11,7 @@
     Trash2,
   } from '@lucide/svelte';
   import Modal from '../components/Modal.svelte';
+  import PageHeader from '../components/PageHeader.svelte';
   import { api } from '../lib/api';
   import { agentStatusClass, copyText, formatDate, timeAgo } from '../lib/format';
   import { app } from '../lib/state.svelte';
@@ -163,22 +164,19 @@
 </script>
 
 <div class="space-y-6">
-  <div class="flex flex-wrap items-end justify-between gap-4">
-    <div>
-      <h1 class="text-2xl font-bold tracking-tight">Agents</h1>
-      <p class="mt-1 text-sm text-base-content/60">Remote runners that execute backups and restores close to your databases.</p>
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
-      <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
-        <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+  <PageHeader
+    title="Agents"
+    description="Remote runners that execute backups and restores close to your databases."
+  >
+    <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
+      <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+    </button>
+    {#if canManage}
+      <button type="button" class="btn btn-primary btn-sm" onclick={openCreate}>
+        <Plus size={15} /> Add agent
       </button>
-      {#if canManage}
-        <button type="button" class="btn btn-primary btn-sm" onclick={openCreate}>
-          <Plus size={15} /> Add agent
-        </button>
-      {/if}
-    </div>
-  </div>
+    {/if}
+  </PageHeader>
 
   {#if error}
     <div class="alert alert-error"><span>{error}</span></div>
@@ -223,7 +221,7 @@
                 <tr class="hover">
                   <td>
                     <div class="font-semibold">{agent.name}</div>
-                    <div class="text-[11px] text-base-content/50">Registered {formatDate(agent.created_at)}</div>
+                    <div class="text-xs text-base-content/50">Registered {formatDate(agent.created_at)}</div>
                   </td>
                   <td>
                     <span class="badge badge-sm {agentStatusClass(agent.status)} gap-1.5">
@@ -240,7 +238,7 @@
                         {/if}
                       </div>
                       {#if agent.commit_hash}
-                        <div class="font-mono text-[10px] text-base-content/50">{agent.commit_hash.slice(0, 8)}</div>
+                        <div class="font-mono text-xs text-base-content/50">{agent.commit_hash.slice(0, 8)}</div>
                       {/if}
                     {:else if agent.last_heartbeat_at}
                       <span class="badge badge-warning badge-xs">Outdated</span>
@@ -252,7 +250,7 @@
                   <td class="text-xs whitespace-nowrap">
                     {#if agent.last_heartbeat_at}
                       <div>{timeAgo(agent.last_heartbeat_at)}</div>
-                      <div class="text-[11px] text-base-content/50">{formatDate(agent.last_heartbeat_at)}</div>
+                      <div class="text-xs text-base-content/50">{formatDate(agent.last_heartbeat_at)}</div>
                     {:else}
                       <span class="text-base-content/40">Never connected</span>
                     {/if}

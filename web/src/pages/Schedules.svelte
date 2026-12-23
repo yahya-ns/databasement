@@ -1,6 +1,7 @@
 <script lang="ts">
   import { CalendarClock, Clock, Pencil, Plus, RefreshCw, Trash2 } from '@lucide/svelte';
   import Modal from '../components/Modal.svelte';
+  import PageHeader from '../components/PageHeader.svelte';
   import { api } from '../lib/api';
   import { databaseTypeLabel, formatDate, timeAgo } from '../lib/format';
   import { app } from '../lib/state.svelte';
@@ -134,22 +135,19 @@
 </script>
 
 <div class="space-y-6">
-  <div class="flex flex-wrap items-end justify-between gap-4">
-    <div>
-      <h1 class="text-2xl font-bold tracking-tight">Schedules</h1>
-      <p class="mt-1 text-sm text-base-content/60">Cron schedules that automatically trigger backups. Times are evaluated in UTC.</p>
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
-      <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
-        <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+  <PageHeader
+    title="Schedules"
+    description="Cron schedules that automatically trigger backups. Times are evaluated in UTC."
+  >
+    <button type="button" class="btn btn-ghost btn-sm" onclick={load} disabled={loading}>
+      <RefreshCw size={15} class={loading ? 'animate-spin' : ''} /> Refresh
+    </button>
+    {#if canManage}
+      <button type="button" class="btn btn-primary btn-sm" onclick={openCreate}>
+        <Plus size={15} /> Add schedule
       </button>
-      {#if canManage}
-        <button type="button" class="btn btn-primary btn-sm" onclick={openCreate}>
-          <Plus size={15} /> Add schedule
-        </button>
-      {/if}
-    </div>
-  </div>
+    {/if}
+  </PageHeader>
 
   {#if error}
     <div class="alert alert-error"><span>{error}</span></div>
@@ -191,7 +189,7 @@
                 <tr class="hover">
                   <td>
                     <div class="font-semibold">{schedule.name}</div>
-                    <div class="text-[11px] text-base-content/50">Created {formatDate(schedule.created_at)}</div>
+                    <div class="text-xs text-base-content/50">Created {formatDate(schedule.created_at)}</div>
                   </td>
                   <td><code class="rounded bg-base-200 px-2 py-0.5 text-xs">{schedule.expression}</code></td>
                   <td>
@@ -200,12 +198,12 @@
                         {#each attachedBySchedule.get(schedule.id) ?? [] as backup (backup.id)}
                           <span class="badge badge-ghost badge-sm">
                             {backup.server_name}
-                            <span class="ml-1 text-[10px] text-base-content/50">{databaseTypeLabel(backup.database_type)}</span>
+                            <span class="ml-1 text-xs text-base-content/50">{databaseTypeLabel(backup.database_type)}</span>
                           </span>
                         {/each}
                       </div>
                     {:else if schedule.backup_count > 0}
-                      <span class="text-[11px] text-base-content/50">{schedule.backup_count} backup(s)</span>
+                      <span class="text-xs text-base-content/50">{schedule.backup_count} backup(s)</span>
                     {:else}
                       <span class="text-xs text-base-content/40">None attached</span>
                     {/if}
@@ -213,7 +211,7 @@
                   <td class="text-xs whitespace-nowrap">
                     {#if schedule.last_checked_at}
                       <div>{timeAgo(schedule.last_checked_at)}</div>
-                      <div class="text-[11px] text-base-content/50">{formatDate(schedule.last_checked_at)}</div>
+                      <div class="text-xs text-base-content/50">{formatDate(schedule.last_checked_at)}</div>
                     {:else}
                       <span class="text-base-content/40">Not run yet</span>
                     {/if}
@@ -304,7 +302,7 @@
               />
               <span class="min-w-0">
                 <span class="block truncate text-sm font-medium">{backup.server_name}</span>
-                <span class="block text-[11px] text-base-content/50">
+                <span class="block text-xs text-base-content/50">
                   {databaseTypeLabel(backup.database_type)} · {backup.database_selection_mode || 'all'} mode
                 </span>
               </span>
