@@ -35,51 +35,65 @@ func LoadOrCreateKey(envValue, keyPath string) (*Cipher, error) {
 	return NewCipher(key)
 }
 
-// LoadOrCreateKeyMaterial resolves the raw 32-byte key from the environment or
-// keyPath (generating and persisting one when neither exists).
-func LoadOrCreateKeyMaterial(envValue, keyPath string) ([]byte, error) {
-	var key []byte
+// LoadKeyMaterial resolves the raw 32-byte key from the environment or
+// keyPath without generating a new key. It returns os.ErrNotExist when the
+// environment value is empty and keyPath does not exist.
+func LoadKeyMaterial(envValue, keyPath string) ([]byte, error) {
 	if envValue != "" {
 		decoded, err := decodeKey(envValue)
 		if err != nil {
 			return nil, err
 		}
-		key = decoded
-	} else {
-		raw, err := os.ReadFile(keyPath)
-		switch {
-		case err == nil:
-			decoded, derr := decodeKey(strings.TrimSpace(string(raw)))
-			if derr != nil {
-				return nil, fmt.Errorf("read %s: %w", keyPath, derr)
-			}
-			key = decoded
-		case errors.Is(err, os.ErrNotExist):
-			key = make([]byte, 32)
-			if _, err := io.ReadFull(rand.Reader, key); err != nil {
-				return nil, fmt.Errorf("generate app key: %w", err)
-			}
-			if err := os.MkdirAll(filepath.Dir(keyPath), 0o750); err != nil {
-				return nil, fmt.Errorf("create key dir: %w", err)
-			}
-			if err := os.WriteFile(keyPath, []byte(hex.EncodeToString(key)), 0o600); err != nil {
-				return nil, fmt.Errorf("write %s: %w", keyPath, err)
-			}
-		default:
-			return nil, fmt.Errorf("read %s: %w", keyPath, err)
-		}
+		return decoded, nil
+	}
+	raw, err := os.ReadFile(keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", keyPath, err)
+	}
+	decoded, derr := decodeKey(strings.TrimSpace(string(raw)))
+	if derr != nil {
+		return nil, fmt.Errorf("read %s: %w", keyPath, derr)
+	}
+	return decoded, nil
+}
+
+// LoadOrCreateKeyMaterial resolves the raw 32-byte key from the environment or
+// keyPath (generating and persisting one when neither exists).
+func LoadOrCreateKeyMaterial(envValue, keyPath string) ([]byte, error) {
+	key, err := LoadKeyMaterial(envValue, keyPath)
+	if err == nil {
+		return key, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	key = make([]byte, 32)
+	if _, err := io.ReadFull(rand.Reader, key); err != nil {
+		return nil, fmt.Errorf("generate app key: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(keyPath), 0o750); err != nil {
+		return nil, fmt.Errorf("create key dir: %w", err)
+	}
+	if err := os.WriteFile(keyPath, []byte(hex.EncodeToString(key)), 0o600); err != nil {
+		return nil, fmt.Errorf("write %s: %w", keyPath, err)
 	}
 	return key, nil
 }
 
 func decodeKey(value string) ([]byte, error) {
 	value = strings.TrimSpace(value)
-	for _, decoder := range []func(string) ([]byte, error){
-		func(s string) ([]byte, error) { return hex.DecodeString(s) },
-		func(s string) ([]byte, error) { return base64.StdEncoding.DecodeString(s) },
-	} {
-		if decoded, err := decoder(value); err == nil && len(decoded) == 32 {
-			return decoded, nil
+	stripped := strings.TrimPrefix(value, "base64:")
+	for _, candidate := range []string{stripped, value} {
+		if candidate == "" {
+			continue
+		}
+		for _, decoder := range []func(string) ([]byte, error){
+			func(s string) ([]byte, error) { return hex.DecodeString(s) },
+			func(s string) ([]byte, error) { return base64.StdEncoding.DecodeString(s) },
+		} {
+			if decoded, err := decoder(candidate); err == nil && len(decoded) == 32 {
+				return decoded, nil
+			}
 		}
 	}
 	if len(value) == 32 {
@@ -89,6 +103,27 @@ func decodeKey(value string) ([]byte, error) {
 	// still supply a passphrase, though a 32-byte hex key is recommended.
 	sum := sha256.Sum256([]byte(value))
 	return sum[:], nil
+}
+
+// CipherFromValue parses a key string in any of the formats accepted by
+// LoadOrCreateKeyMaterial (64-char hex, base64, "base64:"-prefixed base64, a
+// 32-char raw string, or a passphrase) and returns a Cipher. It is used to
+// open previous keys during secret re-encryption after a key rotation.
+func CipherFromValue(value string) (*Cipher, error) {
+	if strings.TrimSpace(value) == "" {
+		return nil, errors.New("app key is empty")
+	}
+	key, err := decodeKey(value)
+	if err != nil {
+		return nil, err
+	}
+	return NewCipher(key)
+}
+
+// IsEncrypted reports whether value carries the "v1:" ciphertext prefix
+// produced by Encrypt.
+func IsEncrypted(value string) bool {
+	return strings.HasPrefix(value, prefix)
 }
 
 // NewCipher creates a cipher from a 32-byte key.

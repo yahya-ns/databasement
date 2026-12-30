@@ -249,6 +249,34 @@ func (s *Store) ListBackupsWithRetention() ([]model.Backup, error) {
 	return out, nil
 }
 
+// ListBackupsForOrganization returns every backup configuration of an
+// organization, across all retention policies, oldest first.
+func (s *Store) ListBackupsForOrganization(orgID string) ([]model.Backup, error) {
+	rows, err := s.db.Query(`SELECT `+backupColumns+` FROM backups b WHERE b.organization_id = ? ORDER BY b.created_at ASC, b.id ASC`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.Backup
+	for rows.Next() {
+		b, err := scanBackup(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, *b)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if err := s.loadBackupRelations(&out[i]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // BackupsBySchedule lists every backup configuration using a schedule.
 func (s *Store) BackupsBySchedule(scheduleID string) ([]model.Backup, error) {
 	rows, err := s.db.Query(`SELECT `+backupColumns+` FROM backups b WHERE b.backup_schedule_id = ? ORDER BY b.created_at ASC`, scheduleID)

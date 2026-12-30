@@ -27,6 +27,21 @@ func TestLoadMailConfigFromEnv(t *testing.T) {
 	}
 }
 
+func TestLoadPreviousAppKeysFromEnv(t *testing.T) {
+	t.Setenv("DATABASEMENT_DATA_DIR", t.TempDir())
+	t.Setenv("DATABASEMENT_APP_PREVIOUS_KEYS", " key-one , ,key-two, ")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(cfg.PreviousAppKeys) != 2 || cfg.PreviousAppKeys[0] != "key-one" || cfg.PreviousAppKeys[1] != "key-two" {
+		t.Fatalf("unexpected previous keys: %#v", cfg.PreviousAppKeys)
+	}
+	if got := parseKeyList(" , "); len(got) != 0 {
+		t.Fatalf("blank list should be empty, got %#v", got)
+	}
+}
+
 func TestResolveBackupEncryptionKey(t *testing.T) {
 	appKey := []byte("0123456789abcdef0123456789abcdef")
 

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"databasement/internal/jobs"
 	"databasement/internal/model"
@@ -245,6 +246,12 @@ func TestServerNotificationRoutingOnBackupJob(t *testing.T) {
 	jobsArr := fieldArr(t, decodeObj(t, raw), "jobs")
 	jobID := fieldStr(jobsArr[0].(map[string]any), "id")
 	e.waitJob(admin, jobID, model.JobCompleted)
+	// The job row is marked completed before the notification is dispatched,
+	// so wait briefly for the webhook to arrive.
+	deadline := time.Now().Add(5 * time.Second)
+	for hook.count() != 1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if hook.count() != 1 {
 		t.Fatalf("success notification count = %d, want 1", hook.count())
 	}

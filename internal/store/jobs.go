@@ -191,6 +191,16 @@ func (s *Store) ClaimNextLocalJob() (*model.Job, error) {
 		[]any{now}, 0, true)
 }
 
+// ClaimLocalJobByID claims one specific pending local job whose retry backoff
+// has elapsed. It is used by CLI commands that run a job synchronously without
+// starting the background worker pool.
+func (s *Store) ClaimLocalJobByID(id string) (*model.Job, error) {
+	now := time.Now().UTC().Format(model.TimeFormat)
+	return s.claimJob(`j.id = ? AND j.status = 'pending' AND j.agent_id IS NULL AND j.kind IN ('backup', 'restore')
+		AND (j.next_attempt_at IS NULL OR j.next_attempt_at <= ?)`,
+		[]any{id, now}, 0, true)
+}
+
 // ClaimNextAgentJob claims the oldest pending job targeted at an agent and
 // whose retry backoff has elapsed. Only the advertised job kinds are eligible.
 func (s *Store) ClaimNextAgentJob(agentID string, leaseSeconds int, kinds []string) (*model.Job, error) {

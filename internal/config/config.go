@@ -38,6 +38,7 @@ type Config struct {
 	AgentURL            string
 	AgentToken          string
 	BackupEncryptionKey string
+	PreviousAppKeys     []string
 	Mail                mail.Config
 }
 
@@ -72,8 +73,21 @@ func Load() (*Config, error) {
 		BackupEncryptionKey: os.Getenv("DATABASEMENT_BACKUP_ENCRYPTION_KEY"),
 	}
 	cfg.Mail = loadMailConfig()
+	cfg.PreviousAppKeys = parseKeyList(os.Getenv("DATABASEMENT_APP_PREVIOUS_KEYS"))
 	cfg.AgentMode = cfg.AgentURL != ""
 	return cfg, nil
+}
+
+// parseKeyList splits a comma-separated list of previous app keys, dropping
+// blank entries. It mirrors the previous-keys setting used by v1 key rotation.
+func parseKeyList(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func loadMailConfig() mail.Config {

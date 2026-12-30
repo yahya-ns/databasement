@@ -367,6 +367,14 @@ func (s *Service) TriggerBackup(ctx context.Context, orgID, backupID string, tri
 	if err != nil {
 		return nil, err
 	}
+	return s.triggerBackupConfig(ctx, backup, triggeredBy, source)
+}
+
+func (s *Service) triggerBackupConfig(ctx context.Context, backup *model.Backup, triggeredBy *int64, source string) ([]model.Job, error) {
+	if source != "scheduled" {
+		source = "manual"
+	}
+	orgID := backup.OrganizationID
 	srv, err := s.store.GetServer(orgID, backup.DatabaseServerID)
 	if err != nil {
 		return nil, err

@@ -110,6 +110,7 @@ Notification channels live in the **Configuration → Notifications** tab and ar
 | `DATABASEMENT_DATA_DIR` | `data` | Directory for the SQLite database, generated app key and job temp files |
 | `DATABASEMENT_DB_PATH` | `<data dir>/databasement.db` | SQLite database file path |
 | `DATABASEMENT_APP_KEY` | generated at `<data dir>/app.key` | 32-byte secret used to encrypt stored credentials, tokens and volume secrets. Accepts 64-char hex, base64, a 32-char string, or any passphrase (hashed with SHA-256). |
+| `DATABASEMENT_APP_PREVIOUS_KEYS` | unset | Comma-separated previous application keys still accepted by `databasement reencrypt-secrets` after a key rotation. Remove them once the command reports every value is encrypted with the current key. |
 | `DATABASEMENT_BACKUP_ENCRYPTION_KEY` | application key | 7-Zip password for `encrypted` backups and restores. A `base64:` value is decoded and hex-encoded like v1's `BACKUP_ENCRYPTION_KEY`. Changing it makes existing encrypted archives unreadable without the old key. |
 | `DATABASEMENT_7Z` | `7z`, `7zz`, `7za` from PATH | Path override for the 7-Zip binary used by `encrypted` compression |
 | `DATABASEMENT_WORKERS` | `2` | Number of embedded job worker goroutines (1-32) |
@@ -132,6 +133,15 @@ Notification channels live in the **Configuration → Notifications** tab and ar
 | `DATABASEMENT_MAIL_TIMEOUT` | `10` | SMTP connection timeout in seconds |
 
 Generating the app key on first start is fine for a single host, but back up `data/app.key` together with the database: stored passwords and volume secrets cannot be decrypted without it. Set `DATABASEMENT_APP_KEY` to manage the key externally.
+
+### Rotating the application key
+
+1. Stop the server (or run the maintenance command against an offline copy of the database).
+2. Configure the new key as `DATABASEMENT_APP_KEY` (or replace `data/app.key`) and keep the old key available.
+3. Run `databasement reencrypt-secrets --old-key <old-key>` (or set `DATABASEMENT_APP_PREVIOUS_KEYS` to a comma-separated list of old keys). Values encrypted with an old key are re-encrypted with the current key; values already readable with the current key are left alone; values no supplied key can decrypt are left unchanged and make the command fail. Use `--check` to verify without modifying anything: it exits non-zero while stale values remain.
+4. Once `databasement reencrypt-secrets --check` succeeds without old keys, start the server with only the new key and remove the old keys.
+
+Re-encryption covers `database_servers.password`, `database_servers.ssh_password`, `database_servers.ssh_private_key`, sensitive fields in `volumes.config` (per volume type) and sensitive fields in `notification_channels.config` (per channel type).
 
 ### Agent mode
 
@@ -164,7 +174,11 @@ It still bundles the database client binaries (`mariadb-client`, PostgreSQL 16/1
 | `databasement agent` | Start the remote agent loop |
 | `databasement verify-files` | Verify every stored snapshot copy exists on its volume without starting the server |
 | `databasement cleanup-snapshots [--dry-run]` | Delete unlocked snapshots past their retention policy without starting the server (alias `cleanup:snapshots`) |
+| `databasement backup --backup <id> \| --server <id> \| --org <id>` | Run a backup configuration immediately and synchronously without starting the server (alias `backup:run`); jobs assigned to an agent stay pending for it |
+| `databasement reencrypt-secrets [--check] [--previous-key <key>]` | Re-encrypt stored secrets with the current `DATABASEMENT_APP_KEY` after a key rotation, using previous keys from flags or `DATABASEMENT_APP_PREVIOUS_KEYS` (alias `key:reencrypt`); `--check` reports without writing and exits non-zero while values still need a previous key |
 | `databasement version` | Print the version and build commit |
+
+All maintenance commands (`verify-files`, `cleanup-snapshots`, `backup`, `reencrypt-secrets`) open the SQLite database directly and never start the HTTP server, worker pool or scheduler. They return a non-zero exit code on failure, and `--help` is available on every command.
 
 Build with `-ldflags "-X main.commit=<sha>"` to stamp the commit hash reported by the API and agent heartbeat.
 
