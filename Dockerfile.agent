@@ -1,13 +1,17 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.25-alpine AS build
+# Cross-compile the static binary on the build host so linux/arm64 does not
+# need QEMU emulation for the Go toolchain.
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN mkdir -p web/dist && : > web/dist/index.html
 ARG COMMIT=unknown
-RUN CGO_ENABLED=0 go build -trimpath \
+ARG TARGETOS=linux
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
     -ldflags "-s -w -X main.commit=${COMMIT}" \
     -o /out/databasement ./cmd/databasement
 

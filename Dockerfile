@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
 
 # ---- Frontend build: Svelte SPA is embedded into the Go binary ----
-FROM node:22-alpine AS web
+# Build platform-independent assets on the build host instead of emulating
+# Node.js for linux/arm64 through QEMU, where npm ci can stall or time out.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web
 WORKDIR /src
 COPY web/package.json web/package-lock.json ./web/
 RUN npm --prefix web ci --no-audit --no-fund
@@ -9,14 +11,17 @@ COPY web ./web
 RUN npm --prefix web run build
 
 # ---- Go build ----
-FROM golang:1.25-alpine AS build
+# Cross-compile the static binary on the build host for the target platform.
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /src/web/dist ./web/dist
 ARG COMMIT=unknown
-RUN CGO_ENABLED=0 go build -trimpath \
+ARG TARGETOS=linux
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
     -ldflags "-s -w -X main.commit=${COMMIT}" \
     -o /out/databasement ./cmd/databasement
 
