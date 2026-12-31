@@ -460,7 +460,7 @@ func TestRunJobReportsSuccessAndFailure(t *testing.T) {
 				Filename: "missing.db.gz",
 				Files: []engine.CleanupFile{{
 					ID:     "file-bad",
-					Volume: engine.VolumeConfig{ID: "v2", Name: "Azure", Type: "azure", Config: map[string]any{}},
+					Volume: engine.VolumeConfig{ID: "v2", Name: "SMB", Type: "smb", Config: map[string]any{}},
 				}},
 			},
 		},

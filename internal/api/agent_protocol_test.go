@@ -228,7 +228,7 @@ func TestAgentCleanupJobFlow(t *testing.T) {
 	fileID := fieldStr(fieldArr(t, snap, "files")[0].(map[string]any), "id")
 
 	// The server cannot reach the volume; deletion is handed to the agent.
-	setVolumeType(t, e, volID, "azure", volPath)
+	setVolumeType(t, e, volID, "smb", volPath)
 	st, raw, _ = e.do(admin, http.MethodDelete, "/api/v1/snapshots/"+snapID, nil, xhr())
 	requireStatus(t, st, http.StatusOK, raw)
 	cleanupJob := waitCleanupJob(t, e, orgID, snapID)
@@ -269,7 +269,7 @@ func TestAgentCleanupJobFlow(t *testing.T) {
 		VALUES ('file-fail', 'snap-fail', ?, 'Local', 'completed', 1, '', ?)`, volID, model.Now()); err != nil {
 		t.Fatalf("insert snapshot file: %v", err)
 	}
-	setVolumeType(t, e, volID, "azure", volPath)
+	setVolumeType(t, e, volID, "smb", volPath)
 	st, raw, _ = e.do(admin, http.MethodDelete, "/api/v1/snapshots/snap-fail", nil, xhr())
 	requireStatus(t, st, http.StatusOK, raw)
 	failJob := waitCleanupJob(t, e, orgID, "snap-fail")

@@ -13,7 +13,7 @@
   let modalOpen = $state(false);
   let editing = $state<Volume | null>(null);
   let name = $state('');
-  let volumeType = $state<'local' | 's3' | 'sftp' | 'ftp' | 'gdrive'>('local');
+  let volumeType = $state<'local' | 's3' | 'sftp' | 'ftp' | 'azure' | 'gdrive'>('local');
   let path = $state('');
   let bucket = $state('');
   let prefix = $state('');
@@ -53,6 +53,15 @@
   let ftpSsl = $state(false);
   let ftpPassive = $state(true);
   let ftpTimeout = $state('90');
+
+  // Azure Blob Storage fields
+  let azureAccountName = $state('');
+  let azureAccountKey = $state('');
+  let azureConnectionString = $state('');
+  let azureContainer = $state('');
+  let azurePrefix = $state('');
+  let azureEndpointSuffix = $state('core.windows.net');
+  let azureEndpoint = $state('');
 
   // Google Drive fields
   let gdriveClientId = $state('');
@@ -113,6 +122,14 @@
     ftpSsl = false;
     ftpPassive = true;
     ftpTimeout = '90';
+    // Azure Blob Storage fields
+    azureAccountName = '';
+    azureAccountKey = '';
+    azureConnectionString = '';
+    azureContainer = '';
+    azurePrefix = '';
+    azureEndpointSuffix = 'core.windows.net';
+    azureEndpoint = '';
     // Google Drive fields
     gdriveClientId = '';
     gdriveClientSecret = '';
@@ -139,9 +156,11 @@
           ? 'sftp'
           : volume.type === 'ftp'
             ? 'ftp'
-            : volume.type === 'gdrive'
-              ? 'gdrive'
-              : 'local';
+            : volume.type === 'azure'
+              ? 'azure'
+              : volume.type === 'gdrive'
+                ? 'gdrive'
+                : 'local';
     resetConfigFields();
     path = configString(volume, 'path');
     bucket = configString(volume, 'bucket');
@@ -181,6 +200,14 @@
     ftpSsl = volume.config?.ssl === true;
     ftpPassive = volume.config?.passive !== false;
     ftpTimeout = configString(volume, 'timeout') || '90';
+    // Azure Blob Storage fields
+    azureAccountName = configString(volume, 'account_name');
+    azureAccountKey = '';
+    azureConnectionString = '';
+    azureContainer = configString(volume, 'container');
+    azurePrefix = configString(volume, 'prefix');
+    azureEndpointSuffix = configString(volume, 'endpoint_suffix') || 'core.windows.net';
+    azureEndpoint = configString(volume, 'endpoint');
     // Google Drive fields
     gdriveClientId = configString(volume, 'client_id');
     gdriveClientSecret = '';
@@ -254,6 +281,14 @@
         config.ssl = ftpSsl;
         config.passive = ftpPassive;
         config.timeout = ftpTimeout.trim();
+      } else if (volumeType === 'azure') {
+        config.account_name = azureAccountName.trim();
+        config.account_key = azureAccountKey;
+        config.connection_string = azureConnectionString;
+        config.container = azureContainer.trim();
+        config.prefix = azurePrefix.trim();
+        config.endpoint_suffix = azureEndpointSuffix.trim();
+        config.endpoint = azureEndpoint.trim();
       } else if (volumeType === 'gdrive') {
         config.client_id = gdriveClientId.trim();
         config.client_secret = gdriveClientSecret;
@@ -352,6 +387,12 @@
       const hostPort = port && port !== defaultPort ? `${host}:${port}` : host;
       return root ? `${hostPort}:${root}` : hostPort;
     }
+    if (volume.type === 'azure') {
+      const container = configString(volume, 'container');
+      const azurePrefixPath = configString(volume, 'prefix');
+      const account = configString(volume, 'account_name');
+      return azurePrefixPath ? `${container}/${azurePrefixPath}` : container || account;
+    }
     if (volume.type === 'gdrive') {
       return configString(volume, 'folder_id') || 'My Drive';
     }
@@ -365,11 +406,13 @@
         ? 'SFTP / SSH'
         : type === 'ftp'
           ? 'FTP'
-          : type === 'gdrive'
-          ? 'Google Drive'
-          : type === 'local'
-            ? 'Local Storage'
-            : type;
+          : type === 'azure'
+            ? 'Azure Blob Storage'
+            : type === 'gdrive'
+              ? 'Google Drive'
+              : type === 'local'
+                ? 'Local Storage'
+                : type;
   }
 </script>
 
@@ -516,7 +559,7 @@
 
   <div class="alert alert-info alert-soft text-sm">
     <HardDrive size={18} />
-    <span>Local storage, Amazon S3/S3-compatible, SFTP, FTP and Google Drive volumes are available. Other cloud and remote connectors can be added later without changing backup configurations.</span>
+    <span>Local storage, Amazon S3/S3-compatible, SFTP, FTP, Azure Blob Storage and Google Drive volumes are available. Other cloud and remote connectors can be added later without changing backup configurations.</span>
   </div>
 </div>
 
@@ -538,6 +581,7 @@
         <option value="s3">Amazon S3 / S3-compatible</option>
         <option value="sftp">SFTP / SSH</option>
         <option value="ftp">FTP</option>
+        <option value="azure">Azure Blob Storage</option>
         <option value="gdrive">Google Drive</option>
       </select>
     </label>
@@ -750,6 +794,89 @@
           </span>
         </label>
       </div>
+    {:else if volumeType === 'azure'}
+      <div class="grid gap-4 sm:grid-cols-2">
+        <label class="form-control w-full">
+          <span class="label-text mb-1 block text-sm font-medium">Storage account name</span>
+          <input
+            class="input input-bordered w-full font-mono text-sm"
+            type="text"
+            bind:value={azureAccountName}
+            placeholder="mybackups"
+            maxlength="255"
+          />
+        </label>
+        <label class="form-control w-full">
+          <span class="label-text mb-1 block text-sm font-medium">Container</span>
+          <input
+            class="input input-bordered w-full font-mono text-sm"
+            type="text"
+            bind:value={azureContainer}
+            placeholder="backups"
+            required
+            maxlength="255"
+          />
+        </label>
+      </div>
+
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">Account key</span>
+        <input
+          class="input input-bordered w-full font-mono text-sm"
+          type="password"
+          bind:value={azureAccountKey}
+          autocomplete="new-password"
+          maxlength="1000"
+          placeholder={editing ? 'Leave blank to keep the current key' : ''}
+        />
+      </label>
+
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">Connection string (optional)</span>
+        <textarea
+          class="input input-bordered w-full font-mono text-sm"
+          rows="3"
+          bind:value={azureConnectionString}
+          autocomplete="new-password"
+          maxlength="4000"
+          placeholder={editing ? 'Leave blank to keep the current connection string' : 'DefaultEndpointsProtocol=https;AccountName=...;AccountKey=...;EndpointSuffix=core.windows.net'}
+        ></textarea>
+        <span class="mt-1 text-xs text-base-content/60">
+          Alternative to account name and key. If provided, it supplies the missing account name, key and endpoints.
+        </span>
+      </label>
+
+      <label class="form-control w-full">
+        <span class="label-text mb-1 block text-sm font-medium">Prefix</span>
+        <input class="input input-bordered w-full font-mono text-sm" type="text" bind:value={azurePrefix} placeholder="backups/production" maxlength="255" />
+        <span class="mt-1 text-xs text-base-content/60">Optional relative path prefix inside the container.</span>
+      </label>
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <label class="form-control w-full">
+          <span class="label-text mb-1 block text-sm font-medium">Endpoint suffix</span>
+          <input
+            class="input input-bordered w-full font-mono text-sm"
+            type="text"
+            bind:value={azureEndpointSuffix}
+            placeholder="core.windows.net"
+            maxlength="255"
+          />
+        </label>
+        <label class="form-control w-full">
+          <span class="label-text mb-1 block text-sm font-medium">Custom endpoint (optional)</span>
+          <input
+            class="input input-bordered w-full font-mono text-sm"
+            type="text"
+            bind:value={azureEndpoint}
+            placeholder="http://127.0.0.1:10000/devstoreaccount1"
+            maxlength="255"
+          />
+        </label>
+      </div>
+      <p class="-mt-2 text-xs text-base-content/60">
+        Leave the custom endpoint blank for Azure public cloud. Use it for Azurite, sovereign clouds or self-hosted gateways.
+      </p>
     {:else if volumeType === 'gdrive'}
       <label class="form-control w-full">
         <span class="label-text mb-1 block text-sm font-medium">Client ID</span>

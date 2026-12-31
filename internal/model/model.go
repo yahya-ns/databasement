@@ -224,7 +224,7 @@ func (v VolumeType) SensitiveFields() []string {
 	case VolumeFTP, VolumeSMB:
 		return []string{"password"}
 	case VolumeAzure:
-		return []string{"account_key"}
+		return []string{"account_key", "connection_string"}
 	case VolumeGDrive:
 		return []string{"client_secret", "refresh_token"}
 	default:

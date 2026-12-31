@@ -76,7 +76,7 @@ func TestDeleteSnapshotKeepsFailedVolumeAndRetries(t *testing.T) {
 	st := fixture.st
 
 	// An unreachable/unsupported volume whose copy fails to delete.
-	broken := &model.Volume{OrganizationID: fixture.orgID, Name: "Broken", Type: "azure", Config: map[string]any{}}
+	broken := &model.Volume{OrganizationID: fixture.orgID, Name: "Broken", Type: "smb", Config: map[string]any{}}
 	if err := st.CreateVolume(broken); err != nil {
 		t.Fatalf("create broken volume: %v", err)
 	}

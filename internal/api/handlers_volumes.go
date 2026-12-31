@@ -38,7 +38,7 @@ func validateVolumeInput(orgID string, existing *model.Volume, in *volumeInput) 
 		volType = string(model.VolumeLocal)
 	}
 	switch model.VolumeType(volType) {
-	case model.VolumeLocal, model.VolumeS3, model.VolumeSFTP, model.VolumeFTP, model.VolumeGDrive:
+	case model.VolumeLocal, model.VolumeS3, model.VolumeSFTP, model.VolumeFTP, model.VolumeAzure, model.VolumeGDrive:
 	default:
 		return nil, &jobs.ValidationError{Message: fmt.Sprintf("Volume type %q is not supported at the moment.", volType)}
 	}
@@ -92,6 +92,10 @@ func validateVolumeInput(orgID string, existing *model.Volume, in *volumeInput) 
 		}
 	case model.VolumeFTP:
 		if err := normalizeFtpConfig(cfg); err != nil {
+			return nil, err
+		}
+	case model.VolumeAzure:
+		if err := normalizeAzureConfig(cfg); err != nil {
 			return nil, err
 		}
 	case model.VolumeGDrive:
@@ -619,6 +623,126 @@ func normalizeGDriveConfig(cfg map[string]any) error {
 		}
 	}
 	cfg["folder_id"] = folderID
+	return nil
+}
+
+func normalizeAzureConfig(cfg map[string]any) error {
+	connectionString, err := s3ConfigString(cfg, "connection_string")
+	if err != nil {
+		return err
+	}
+	connectionString = strings.TrimSpace(connectionString)
+	if len(connectionString) > 4000 {
+		return &jobs.ValidationError{Message: "The connection_string may not be greater than 4000 characters."}
+	}
+	if connectionString != "" {
+		if _, err := engine.ParseAzureConnectionString(connectionString); err != nil {
+			return &jobs.ValidationError{Message: fmt.Sprintf("The connection_string field is invalid: %s.", err.Error())}
+		}
+		cfg["connection_string"] = connectionString
+	} else {
+		delete(cfg, "connection_string")
+	}
+
+	accountName, err := s3ConfigString(cfg, "account_name")
+	if err != nil {
+		return err
+	}
+	accountName = strings.TrimSpace(accountName)
+	if accountName == "" && connectionString == "" {
+		return &jobs.ValidationError{Message: "The account_name field is required."}
+	}
+	if len(accountName) > 255 {
+		return &jobs.ValidationError{Message: "The account_name may not be greater than 255 characters."}
+	}
+	if strings.ContainsAny(accountName, "/\\?#\x00 \t\r\n") {
+		return &jobs.ValidationError{Message: "The account_name field contains invalid characters."}
+	}
+	cfg["account_name"] = accountName
+
+	accountKey, err := s3ConfigString(cfg, "account_key")
+	if err != nil {
+		return err
+	}
+	if accountKey == "" && connectionString == "" {
+		return &jobs.ValidationError{Message: "The account_key field is required."}
+	}
+	if len(accountKey) > 1000 {
+		return &jobs.ValidationError{Message: "The account_key may not be greater than 1000 characters."}
+	}
+	if accountKey == "" {
+		delete(cfg, "account_key")
+	} else {
+		cfg["account_key"] = accountKey
+	}
+
+	container, err := s3ConfigString(cfg, "container")
+	if err != nil {
+		return err
+	}
+	container = strings.TrimSpace(container)
+	if container == "" {
+		return &jobs.ValidationError{Message: "The container field is required."}
+	}
+	if len(container) > 255 {
+		return &jobs.ValidationError{Message: "The container may not be greater than 255 characters."}
+	}
+	if strings.ContainsAny(container, "/\\?#\x00 \t\r\n") {
+		return &jobs.ValidationError{Message: "The container field contains invalid characters."}
+	}
+	cfg["container"] = container
+
+	prefix, err := s3ConfigString(cfg, "prefix")
+	if err != nil {
+		return err
+	}
+	prefix = strings.TrimSpace(prefix)
+	if len(prefix) > 255 {
+		return &jobs.ValidationError{Message: "The prefix may not be greater than 255 characters."}
+	}
+	if strings.ContainsRune(prefix, '\x00') {
+		return &jobs.ValidationError{Message: "The prefix must not contain null bytes."}
+	}
+	if strings.Contains(prefix, "..") {
+		return &jobs.ValidationError{Message: "The prefix must not contain path traversal sequences (..)."}
+	}
+	if strings.Contains(prefix, `\`) {
+		return &jobs.ValidationError{Message: "The prefix must not contain backslashes."}
+	}
+	if strings.HasPrefix(prefix, "/") {
+		return &jobs.ValidationError{Message: "The prefix must be a relative path."}
+	}
+	cfg["prefix"] = strings.TrimRight(prefix, "/")
+
+	endpointSuffix, err := s3ConfigString(cfg, "endpoint_suffix")
+	if err != nil {
+		return err
+	}
+	endpointSuffix = strings.TrimSpace(endpointSuffix)
+	if endpointSuffix == "" {
+		endpointSuffix = "core.windows.net"
+	}
+	if len(endpointSuffix) > 255 {
+		return &jobs.ValidationError{Message: "The endpoint_suffix may not be greater than 255 characters."}
+	}
+	if strings.ContainsAny(endpointSuffix, "/\\?#\x00 \t\r\n") {
+		return &jobs.ValidationError{Message: "The endpoint_suffix field contains invalid characters."}
+	}
+	cfg["endpoint_suffix"] = endpointSuffix
+
+	endpoint, err := s3ConfigString(cfg, "endpoint")
+	if err != nil {
+		return err
+	}
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		delete(cfg, "endpoint")
+	} else {
+		if err := validateS3EndpointURL(endpoint); err != nil {
+			return &jobs.ValidationError{Message: fmt.Sprintf("The endpoint field %s.", err.Error())}
+		}
+		cfg["endpoint"] = endpoint
+	}
 	return nil
 }
 
